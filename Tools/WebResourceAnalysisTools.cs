@@ -93,9 +93,9 @@ namespace D365.OnPrem.McpServer.Tools
                 foreach (var row in Conn.RetrieveMultiple(q).Entities)
                 {
                     var res = index.Get(row.Id);
-                    var text = Decode(row.GetAttributeValue<string>("content"));
-                    if (res == null || text == null) continue;
-                    var (e, s, err) = CodeScanner.ScanResource(res, text, index);
+                    var content = Decode(row.GetAttributeValue<string>("content"));
+                    if (res == null || content == null) continue;
+                    var (e, s, err) = CodeScanner.ScanResource(res, content, index);
                     edges.AddRange(e);
                     if (s != null) symbols[res.Id] = s;
                     if (err != null) problems.Add(new Problem { Level = "note", Kind = "scan", Where = res.Name, Message = "Could not scan: " + err });
