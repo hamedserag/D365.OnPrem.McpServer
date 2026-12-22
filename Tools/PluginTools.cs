@@ -37,7 +37,7 @@ namespace D365.OnPrem.McpServer.Tools
 
             var types = new QueryExpression("plugintype") { ColumnSet = new ColumnSet("typename", "pluginassemblyid", "isworkflowactivity", "workflowactivitygroupname") };
             if (assemblies.Count > 0) types.Criteria.AddCondition("pluginassemblyid", ConditionOperator.In, assemblies.Select(a => (object)a.Id).ToArray());
-            var typeRows = assemblies.Count > 0 ? Conn.RetrieveMultiple(types).Entities : new List<Entity>();
+            IList<Entity> typeRows = assemblies.Count > 0 ? (IList<Entity>)Conn.RetrieveMultiple(types).Entities : new List<Entity>();
 
             return new JArray(assemblies.Select(a => new JObject
             {
@@ -290,7 +290,7 @@ namespace D365.OnPrem.McpServer.Tools
             };
             if (!string.IsNullOrWhiteSpace(filteringAttributes)) step["filteringattributes"] = NormalizeAttributes(filteringAttributes);
             var id = Conn.Create(step, Conn.ResolveSolution(solutionUniqueName));
-            return new JObject { ["StepId"] = id, ["Name"] = step["name"], ["Stage"] = StageName(stageValue), ["Mode"] = modeValue == 1 ? "Async" : "Sync" };
+            return new JObject { ["StepId"] = id, ["Name"] = (string)step["name"], ["Stage"] = StageName(stageValue), ["Mode"] = modeValue == 1 ? "Async" : "Sync" };
         });
 
         [McpServerTool(Name = "update_step")]
