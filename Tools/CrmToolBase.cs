@@ -27,7 +27,12 @@ namespace D365.OnPrem.McpServer.Tools
             try
             {
                 var result = action();
-                return result as string ?? Json.Serialize(result);
+                var text = result as string ?? Json.Serialize(result);
+                var warnings = Conn.Backups?.DrainWarnings();
+                if (warnings == null || warnings.Count == 0) return text;
+                JToken parsed;
+                try { parsed = JToken.Parse(text); } catch { parsed = new JValue(text); }
+                return new JObject { ["Result"] = parsed, ["Warnings"] = new JArray(warnings) }.ToString(Newtonsoft.Json.Formatting.None);
             }
             catch (McpException)
             {
@@ -36,7 +41,9 @@ namespace D365.OnPrem.McpServer.Tools
             catch (Exception ex)
             {
                 var wrapped = Conn.Wrap(ex is System.Reflection.TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : ex);
-                throw new McpException(Conn.Scrub(wrapped.Message), wrapped);
+                var warnings = Conn.Backups?.DrainWarnings();
+                var suffix = warnings != null && warnings.Count > 0 ? " Warnings: " + string.Join(" ", warnings) : string.Empty;
+                throw new McpException(Conn.Scrub(wrapped.Message) + suffix, wrapped);
             }
         }
 

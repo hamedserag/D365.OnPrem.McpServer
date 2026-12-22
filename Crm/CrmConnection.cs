@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Xrm.Tooling.Connector;
+using D365.OnPrem.McpServer.Backup;
 
 namespace D365.OnPrem.McpServer.Crm
 {
@@ -31,6 +32,27 @@ namespace D365.OnPrem.McpServer.Crm
         }
 
         public CrmSettings Settings => _settings;
+
+        /// <summary>Set at startup; null in tests or when running without a settings folder.</summary>
+        public BackupStore Backups { get; set; }
+        public ActivityLog Activity { get; set; }
+
+        /// <summary>Switch to other settings (another profile). Connects lazily on the next call.</summary>
+        public void Reset(CrmSettings settings)
+        {
+            lock (_sync)
+            {
+                var old = _client;
+                _client = null;
+                _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+                _orgLanguageCode = null;
+                _entityCache.Clear();
+                try { old?.Dispose(); } catch { /* ignore */ }
+            }
+        }
+
+        /// <summary>Open a separate, short-lived connection (for "Test connection" in the manager page).</summary>
+        public static CrmServiceClient Open(CrmSettings settings) => CreateClient(settings);
 
         public bool IsConnected => _client != null && _client.IsReady;
 
@@ -73,8 +95,11 @@ namespace D365.OnPrem.McpServer.Crm
 
         public void EnsureWritable(string operation)
         {
+            if (_settings.Production)
+                throw new InvalidOperationException($"'{operation}' is blocked: profile '{_settings.ProfileName}' is marked as production and is always read-only.");
             if (_settings.ReadOnly)
-                throw new InvalidOperationException($"'{operation}' is blocked because the server runs in read-only mode (D365_READ_ONLY=true).");
+                throw new InvalidOperationException($"'{operation}' is blocked because " +
+                    (_settings.ProfileName != null ? $"profile '{_settings.ProfileName}' is read-only (change it in the manager page)." : "the server runs in read-only mode (D365_READ_ONLY=true)."));
         }
 
         public string ResolveSolution(string solutionUniqueName) =>
@@ -112,6 +137,16 @@ namespace D365.OnPrem.McpServer.Crm
 
         public OrganizationResponse Execute(OrganizationRequest request)
         {
+            var write = WriteClassifier.Describe(request);
+            string backupId = null;
+            if (write != null)
+            {
+                // Second line of defence: tools check this too, but nothing that changes CRM may pass in read-only mode.
+                EnsureWritable(write.Operation);
+                _ = Client; // connect before snapshotting
+                backupId = Backups?.BeforeWrite(write, this);
+            }
+
             var client = Client;
             OrganizationResponse response;
             try
@@ -120,8 +155,11 @@ namespace D365.OnPrem.McpServer.Crm
             }
             catch (Exception ex)
             {
-                throw Wrap(ex);
+                var wrapped = Wrap(ex);
+                if (write != null) Activity?.Write(_settings.ProfileName, write.Operation, write.Target, false, wrapped.Message, backupId);
+                throw wrapped;
             }
+            if (write != null) Activity?.Write(_settings.ProfileName, write.Operation, write.Target, response != null, response == null ? Scrub(client.LastCrmError) : null, backupId);
 
             if (response == null)
             {

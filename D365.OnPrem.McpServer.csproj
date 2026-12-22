@@ -21,12 +21,35 @@
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.51" />
     <PackageReference Include="Microsoft.CrmSdk.XrmTooling.CoreAssembly" Version="9.1.1.103" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- Only for SolutionPackager.exe, copied to tools\ below. -->
+    <PackageReference Include="Microsoft.CrmSdk.CoreTools" Version="9.1.*" ExcludeAssets="all" GeneratePathProperty="true" />
   </ItemGroup>
 
   <ItemGroup>
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="System.ServiceModel" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Xml.Linq" />
   </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Ui\manager.html" LogicalName="manager.html" />
+  </ItemGroup>
+
+  <Target Name="CopySolutionPackager" AfterTargets="Build">
+    <ItemGroup>
+      <CoreToolsFiles Include="$(PkgMicrosoft_CrmSdk_CoreTools)\content\bin\coretools\**\*" />
+    </ItemGroup>
+    <Warning Condition="'@(CoreToolsFiles)' == ''" Text="SolutionPackager not found in the CoreTools package; pack/unpack tools will not work." />
+    <Copy SourceFiles="@(CoreToolsFiles)" DestinationFiles="@(CoreToolsFiles->'$(OutDir)tools\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="PublishSolutionPackager" AfterTargets="Publish">
+    <ItemGroup>
+      <CoreToolsPublish Include="$(PkgMicrosoft_CrmSdk_CoreTools)\content\bin\coretools\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(CoreToolsPublish)" DestinationFiles="@(CoreToolsPublish->'$(PublishDir)tools\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

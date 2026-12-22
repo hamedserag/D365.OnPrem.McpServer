@@ -82,9 +82,19 @@ namespace D365.OnPrem.McpServer.Tools
             string userName = null;
             try { userName = Conn.Retrieve("systemuser", who.UserId, new ColumnSet("fullname", "domainname")).GetAttributeValue<string>("domainname"); }
             catch { /* ignore */ }
+            var orgName = client.ConnectedOrgFriendlyName;
+            if (string.IsNullOrEmpty(orgName))
+            {
+                // Connections built through the https-endpoint fallback don't carry discovery details.
+                try { orgName = Conn.Retrieve("organization", who.OrganizationId, new ColumnSet("name")).GetAttributeValue<string>("name"); }
+                catch { /* ignore */ }
+            }
             return new JObject
             {
-                ["Organization"] = client.ConnectedOrgFriendlyName,
+                ["Profile"] = Conn.Settings.ProfileName ?? "(Claude config / D365_* variables)",
+                ["Production"] = Conn.Settings.Production,
+                ["BackupMode"] = Conn.Settings.BackupMode,
+                ["Organization"] = orgName,
                 ["OrganizationUniqueName"] = client.ConnectedOrgUniqueName,
                 ["OrganizationId"] = who.OrganizationId,
                 ["Version"] = client.ConnectedOrgVersion?.ToString(),

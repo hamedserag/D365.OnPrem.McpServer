@@ -1,12 +1,15 @@
 using System;
 using System.Reflection;
 using System.Threading.Tasks;
+using D365.OnPrem.McpServer.Backup;
+using D365.OnPrem.McpServer.Config;
 using D365.OnPrem.McpServer.Crm;
 using D365.OnPrem.McpServer.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
+using D365.OnPrem.McpServer.Ui;
 
 namespace D365.OnPrem.McpServer
 {
@@ -16,7 +19,11 @@ namespace D365.OnPrem.McpServer
 @"Tools for customizing an on-premises Dynamics 365 / Dataverse organization through the Organization Service SDK.
 
 Workflow tips:
-- Call connection_info first to confirm the target organization (and connect to switch orgs).
+- Call connection_info first to confirm the target organization and profile. Organizations are set up as profiles in the local manager page
+  (open_manager gives the link); list_profiles / switch_profile move between them. Production profiles are always read-only.
+- Before updates and deletes the server backs up what changes (profile backup mode: auto, ask or off). In 'ask' mode a change fails with
+  BACKUP_DECISION_REQUIRED: ask the user, call set_backup_decision ('backup' or 'skip'), then repeat the call. Tool results may carry
+  "Warnings" (backup skipped, storage near its limit): pass those on to the user. list_backups / restore_backup undo changes.
 - Curated tools cover common customization tasks (solutions, publishers, entities, attributes, relationships, option sets, forms, views, web resources, publish, import/export, dependencies).
 - ANY other SDK message (about 390, e.g. InsertStatusValue, CreateEntityKey, RetrieveEntityChanges, AddPrivilegesRole, custom actions) can be run with execute_sdk_message.
   Use list_sdk_messages to discover and describe_sdk_message to get the exact parameter JSON shape BEFORE calling execute_sdk_message; use describe_sdk_type for nested types.
@@ -40,9 +47,26 @@ JSON conventions:
                 builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
                 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
-                builder.Services.AddSingleton(_ => CrmSettings.FromEnvironment());
-                builder.Services.AddSingleton<CrmConnection>();
+                builder.Services.AddSingleton<SettingsStore>();
+                builder.Services.AddSingleton(sp =>
+                {
+                    try { return CrmSettings.Resolve(sp.GetRequiredService<SettingsStore>()); }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine("Settings could not be read, using D365_* variables: " + ex.Message);
+                        return CrmSettings.FromEnvironment();
+                    }
+                });
+                builder.Services.AddSingleton<BackupStore>();
+                builder.Services.AddSingleton<ActivityLog>();
+                builder.Services.AddSingleton(sp => new CrmConnection(sp.GetRequiredService<CrmSettings>())
+                {
+                    Backups = sp.GetRequiredService<BackupStore>(),
+                    Activity = sp.GetRequiredService<ActivityLog>()
+                });
                 builder.Services.AddSingleton<SdkJson>();
+                builder.Services.AddSingleton<ManagerServer>();
+                builder.Services.AddHostedService(sp => sp.GetRequiredService<ManagerServer>());
 
                 builder.Services
                     .AddMcpServer(o =>
@@ -58,7 +82,12 @@ JSON conventions:
                     .WithStdioServerTransport()
                     .WithToolsFromAssembly();
 
-                await builder.Build().RunAsync().ConfigureAwait(false);
+                var host = builder.Build();
+                var backups = host.Services.GetRequiredService<BackupStore>();
+                var json = host.Services.GetRequiredService<SdkJson>();
+                backups.JsonSerializer = json.Serialize;
+                try { backups.Enforce(); } catch (Exception ex) { Console.Error.WriteLine("Backup cleanup failed: " + ex.Message); }
+                await host.RunAsync().ConfigureAwait(false);
                 return 0;
             }
             catch (Exception ex)

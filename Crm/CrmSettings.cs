@@ -1,4 +1,5 @@
 using System;
+using D365.OnPrem.McpServer.Config;
 
 namespace D365.OnPrem.McpServer.Crm
 {
@@ -21,6 +22,48 @@ namespace D365.OnPrem.McpServer.Crm
         public string DefaultSolution { get; set; }
         public int? LanguageCode { get; set; }
         public string OutputDirectory { get; set; }
+        /// <summary>Name of the profile these settings came from; null when they came from D365_* variables.</summary>
+        public string ProfileName { get; set; }
+        public bool Production { get; set; }
+        public string BackupMode { get; set; } = "auto";
+
+        /// <summary>
+        /// The active profile from settings.json (or the one named by D365_PROFILE); falls back to D365_* variables
+        /// when no profile is configured.
+        /// </summary>
+        public static CrmSettings Resolve(SettingsStore store)
+        {
+            var app = store.Current;
+            var wanted = Env("D365_PROFILE") ?? app.ActiveProfile;
+            var profile = app.Find(wanted);
+            return profile != null ? FromProfile(profile, Env("D365_OUTPUT_DIR")) : FromEnvironment();
+        }
+
+        public static CrmSettings FromProfile(Profile p, string outputDirectory = null, string passwordOverride = null)
+        {
+            string password = null;
+            if (!p.UseWindowsLogin)
+                password = passwordOverride ?? CredentialStore.Read(p.CredentialTarget);
+            return new CrmSettings
+            {
+                ProfileName = p.Name,
+                Url = p.Url?.Trim(),
+                AuthType = string.IsNullOrWhiteSpace(p.AuthType) ? "AD" : p.AuthType.Trim(),
+                Domain = p.UseWindowsLogin ? null : p.Domain,
+                Username = p.UseWindowsLogin ? null : p.Username,
+                Password = password,
+                HomeRealmUri = p.HomeRealmUri,
+                TimeoutMinutes = p.TimeoutMinutes > 0 ? p.TimeoutMinutes : 20,
+                ReadOnly = p.EffectiveReadOnly,
+                Production = p.Production,
+                IgnoreSslErrors = p.IgnoreSslErrors,
+                ForceHttpsEndpoint = p.ForceHttpsEndpoint,
+                DefaultSolution = string.IsNullOrWhiteSpace(p.DefaultSolution) ? null : p.DefaultSolution.Trim(),
+                LanguageCode = p.LanguageCode,
+                OutputDirectory = outputDirectory,
+                BackupMode = p.BackupMode ?? "auto"
+            };
+        }
 
         public static CrmSettings FromEnvironment()
         {
@@ -39,7 +82,8 @@ namespace D365.OnPrem.McpServer.Crm
                 ForceHttpsEndpoint = IsTrue(Env("D365_FORCE_HTTPS_ENDPOINT")),
                 DefaultSolution = Env("D365_DEFAULT_SOLUTION"),
                 LanguageCode = int.TryParse(Env("D365_LANGUAGE_CODE"), out var l) ? l : (int?)null,
-                OutputDirectory = Env("D365_OUTPUT_DIR")
+                OutputDirectory = Env("D365_OUTPUT_DIR"),
+                BackupMode = (Env("D365_BACKUP_MODE") ?? "auto").ToLowerInvariant()
             };
         }
 
