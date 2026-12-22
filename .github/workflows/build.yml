@@ -21,6 +21,8 @@ jobs:
           if (-not (Test-Path publish/tools/SolutionPackager.exe)) { throw "SolutionPackager.exe missing from publish/tools" }
           Get-ChildItem publish/tools | Select-Object -First 5 Name
           if (-not (Test-Path publish/D365.OnPrem.McpServer.exe)) { throw "server exe missing" }
+      - name: Smoke test published tools (D365_TOOLS presets)
+        run: python scripts/smoke_tools.py publish/D365.OnPrem.McpServer.exe
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
