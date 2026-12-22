@@ -201,7 +201,7 @@ namespace D365.OnPrem.McpServer.Backup
                 ["Pinned"] = false,
                 ["Restorable"] = restorable
             };
-            File.WriteAllText(Path.Combine(dir, "meta.json"), meta.ToString(Formatting.Indented));
+            File.WriteAllText(Path.Combine(dir, "meta.json"), meta.ToString(Newtonsoft.Json.Formatting.Indented));
             return id;
         }
 
@@ -240,7 +240,7 @@ namespace D365.OnPrem.McpServer.Backup
             var dir = FindDir(id);
             var meta = ReadMeta(dir);
             meta["Pinned"] = pinned;
-            File.WriteAllText(Path.Combine(dir, "meta.json"), meta.ToString(Formatting.Indented));
+            File.WriteAllText(Path.Combine(dir, "meta.json"), meta.ToString(Newtonsoft.Json.Formatting.Indented));
             if (pinned) CheckUsageWarning();
         }
 
