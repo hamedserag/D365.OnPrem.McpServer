@@ -111,6 +111,21 @@ computer, checks the Host and Origin headers, and every request needs the secret
 Settings: `D365_PROFILE` picks a profile regardless of the active one; `D365_SETTINGS_DIR` moves the settings folder;
 `D365_MANAGER_DISABLED=true` turns the page off.
 
+
+## Developer tools (plugins, processes, ribbon, apps)
+
+| Area | Tools |
+| --- | --- |
+| Plugins | `list_plugin_assemblies`, `list_plugin_steps`, `register_assembly` (registers or updates a DLL and finds its `IPlugin` / `CodeActivity` classes), `register_step`, `update_step`, `set_step_state`, `delete_step`, `register_image`, `delete_image`, `delete_plugin_type`, `unregister_assembly` |
+| Plugin projects | `create_plugin_project`: signed .NET 4.6.2 project with `PluginBase`, a sample plugin and a GitHub Actions build |
+| Processes | `list_workflows` (workflows, business rules, actions, dialogs, BPFs), `get_workflow`, `set_workflow_state`, `update_workflow`, `clone_workflow`, `delete_workflow` |
+| Ribbon | `get_ribbon` (full merged ribbon to a file), `get_ribbon_diff`, `set_ribbon_diff` (temporary solution, like Ribbon Workbench) |
+| Site maps and apps | `list_sitemaps`, `get_sitemap`, `update_sitemap`, `list_apps`, `get_app_components`, `add_app_components`, `remove_app_components`, `validate_app`, `publish_app` |
+
+Notes: activating a process compiles its XAML on the server, so `update_workflow` and `clone_workflow` report activation
+errors and leave the process as a draft. `get_ribbon_diff` creates and removes a temporary solution, so it needs a
+profile that can write. Sandbox plugins must be strong-named.
+
 ## Client setup
 
 ### Claude Code
