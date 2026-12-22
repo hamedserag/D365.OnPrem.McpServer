@@ -51,6 +51,7 @@ namespace D365.OnPrem.McpServer.Tools
                     TimeoutMinutes = current.TimeoutMinutes,
                     ReadOnly = current.ReadOnly,
                     IgnoreSslErrors = current.IgnoreSslErrors,
+                    ForceHttpsEndpoint = current.ForceHttpsEndpoint,
                     DefaultSolution = current.DefaultSolution,
                     LanguageCode = current.LanguageCode,
                     OutputDirectory = current.OutputDirectory

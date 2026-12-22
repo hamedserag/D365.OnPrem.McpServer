@@ -76,6 +76,7 @@ Settings are read from environment variables, normally set in the MCP client con
 | `D365_TIMEOUT_MINUTES` | Request timeout (default 20); raise for large imports / publish-all |
 | `D365_LANGUAGE_CODE` | Base language for plain-string labels (defaults to org base language) |
 | `D365_IGNORE_SSL_ERRORS` | `true` accepts self-signed certificates (dev only) |
+| `D365_FORCE_HTTPS_ENDPOINT` | `true` skips the standard login and goes straight to the https-endpoint connection (for an http deployment behind an SSL proxy; AD auth only). Without it, that connection is tried automatically when the standard login fails on an https URL. |
 | `D365_OUTPUT_DIR` | Where exports and large outputs are written; default `%TEMP%\D365.OnPrem.McpServer` |
 
 Prefer environment variables over the `connect` tool so passwords never appear in chat.

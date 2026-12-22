@@ -214,21 +214,138 @@ namespace D365.OnPrem.McpServer.Crm
 
             CrmServiceClient.MaxConnectionTimeout = TimeSpan.FromMinutes(settings.TimeoutMinutes);
 
+            var httpsFallbackPossible = CanUseHttpsEndpointFallback(settings);
+            if (settings.ForceHttpsEndpoint && httpsFallbackPossible)
+                return CreateClientWithHttpsEndpoint(settings, null);
+
             var client = new CrmServiceClient(BuildConnectionString(settings));
-            if (!client.IsReady)
-            {
-                // XrmTooling wraps the real cause ("Unable to Login to Dynamics CRM"); surface the whole chain.
-                var parts = new System.Collections.Generic.List<string>();
-                for (var e = client.LastCrmException; e != null; e = e.InnerException)
-                    if (!string.IsNullOrWhiteSpace(e.Message) && !parts.Contains(e.Message.Trim())) parts.Add(e.Message.Trim());
-                if (!string.IsNullOrWhiteSpace(client.LastCrmError) && !parts.Contains(client.LastCrmError.Trim())) parts.Add(client.LastCrmError.Trim());
-                var error = parts.Count > 0 ? string.Join(" | ", parts) : "Unknown error.";
-                if (!string.IsNullOrEmpty(settings.Password)) error = error.Replace(settings.Password, "********");
-                try { client.Dispose(); } catch { /* ignore */ }
-                throw new InvalidOperationException("Failed to connect to Dynamics 365: " + error);
-            }
-            return client;
+            if (client.IsReady) return client;
+
+            var error = Scrub(settings, DescribeFailure(client));
+            try { client.Dispose(); } catch { /* ignore */ }
+
+            // Common on-prem layout: the CRM deployment is configured for http but sits behind an SSL proxy,
+            // so its WSDL advertises http endpoints and XrmTooling finds no endpoint for the https URL.
+            if (httpsFallbackPossible)
+                return CreateClientWithHttpsEndpoint(settings, error);
+
+            throw new InvalidOperationException("Failed to connect to Dynamics 365: " + error);
         }
+
+        private static bool CanUseHttpsEndpointFallback(CrmSettings s) =>
+            string.IsNullOrWhiteSpace(s.ConnectionString) &&
+            string.Equals(string.IsNullOrWhiteSpace(s.AuthType) ? "AD" : s.AuthType.Trim(), "AD", StringComparison.OrdinalIgnoreCase) &&
+            Uri.TryCreate(s.Url?.Trim(), UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps;
+
+        /// <summary>
+        /// Reads the service metadata from the deployment's http address, then talks to the https address the
+        /// proxy exposes (same host and path), keeping the binding's Windows (SSPI) message security.
+        /// </summary>
+        private static CrmServiceClient CreateClientWithHttpsEndpoint(CrmSettings settings, string firstError)
+        {
+            try
+            {
+                var orgUrl = new Uri(settings.Url.Trim().TrimEnd('/') + "/XRMServices/2011/Organization.svc");
+                var metadataUrl = new UriBuilder(orgUrl) { Scheme = Uri.UriSchemeHttp, Port = -1 }.Uri;
+
+                var management = Microsoft.Xrm.Sdk.Client.ServiceConfigurationFactory
+                    .CreateManagement<IOrganizationService>(metadataUrl);
+                var endpoint = management.CurrentServiceEndpoint
+                    ?? throw new InvalidOperationException("The service metadata has no endpoint for Windows authentication.");
+
+                endpoint.Address = new System.ServiceModel.EndpointAddress(orgUrl, endpoint.Address.Identity, endpoint.Address.Headers);
+                endpoint.Binding = ToHttps(endpoint.Binding);
+
+                var credentials = new System.ServiceModel.Description.ClientCredentials();
+                credentials.Windows.ClientCredential = string.IsNullOrEmpty(settings.Username)
+                    ? CredentialCache.DefaultNetworkCredentials
+                    : new NetworkCredential(SplitUser(settings, out var domain), settings.Password, domain);
+
+                var proxy = new Microsoft.Xrm.Sdk.Client.OrganizationServiceProxy(management, credentials)
+                {
+                    Timeout = TimeSpan.FromMinutes(settings.TimeoutMinutes)
+                };
+                proxy.Execute(new Microsoft.Crm.Sdk.Messages.WhoAmIRequest()); // fail fast on bad credentials
+
+#pragma warning disable CS0618 // the proxy constructor is the supported way to wrap a pre-built on-prem connection
+                var client = new CrmServiceClient(proxy);
+#pragma warning restore CS0618
+                if (client.IsReady) return client;
+                var err = DescribeFailure(client);
+                try { client.Dispose(); } catch { /* ignore */ }
+                throw new InvalidOperationException(err);
+            }
+            catch (Exception ex)
+            {
+                var parts = new System.Collections.Generic.List<string>();
+                for (var e = ex; e != null; e = e.InnerException)
+                    if (!string.IsNullOrWhiteSpace(e.Message) && !parts.Contains(e.Message.Trim())) parts.Add(e.Message.Trim());
+                var fallbackError = Scrub(settings, string.Join(" | ", parts));
+                throw new InvalidOperationException(
+                    "Failed to connect to Dynamics 365. " +
+                    (firstError != null ? "Standard login: " + firstError + " || " : string.Empty) +
+                    "https-endpoint fallback: " + fallbackError, ex);
+            }
+        }
+
+        private static System.ServiceModel.Channels.Binding ToHttps(System.ServiceModel.Channels.Binding binding)
+        {
+            var custom = binding as System.ServiceModel.Channels.CustomBinding
+                         ?? new System.ServiceModel.Channels.CustomBinding(binding);
+            var elements = custom.Elements.Clone();
+            for (var i = 0; i < elements.Count; i++)
+            {
+                if (elements[i] is System.ServiceModel.Channels.HttpsTransportBindingElement) return custom;
+                if (elements[i] is System.ServiceModel.Channels.HttpTransportBindingElement http)
+                {
+                    elements[i] = new System.ServiceModel.Channels.HttpsTransportBindingElement
+                    {
+                        MaxReceivedMessageSize = http.MaxReceivedMessageSize,
+                        MaxBufferSize = http.MaxBufferSize,
+                        MaxBufferPoolSize = http.MaxBufferPoolSize,
+                        TransferMode = http.TransferMode,
+                        AuthenticationScheme = http.AuthenticationScheme,
+                        UseDefaultWebProxy = http.UseDefaultWebProxy,
+                        KeepAliveEnabled = http.KeepAliveEnabled
+                    };
+                }
+            }
+            return new System.ServiceModel.Channels.CustomBinding(elements)
+            {
+                Name = custom.Name,
+                Namespace = custom.Namespace,
+                OpenTimeout = custom.OpenTimeout,
+                CloseTimeout = custom.CloseTimeout,
+                SendTimeout = custom.SendTimeout,
+                ReceiveTimeout = custom.ReceiveTimeout
+            };
+        }
+
+        private static string SplitUser(CrmSettings s, out string domain)
+        {
+            var user = s.Username;
+            domain = s.Domain;
+            if (user.Contains("\\") && string.IsNullOrEmpty(domain))
+            {
+                var parts = user.Split(new[] { '\\' }, 2);
+                domain = parts[0];
+                user = parts[1];
+            }
+            return user;
+        }
+
+        private static string DescribeFailure(CrmServiceClient client)
+        {
+            // XrmTooling wraps the real cause ("Unable to Login to Dynamics CRM"); surface the whole chain.
+            var parts = new System.Collections.Generic.List<string>();
+            for (var e = client.LastCrmException; e != null; e = e.InnerException)
+                if (!string.IsNullOrWhiteSpace(e.Message) && !parts.Contains(e.Message.Trim())) parts.Add(e.Message.Trim());
+            if (!string.IsNullOrWhiteSpace(client.LastCrmError) && !parts.Contains(client.LastCrmError.Trim())) parts.Add(client.LastCrmError.Trim());
+            return parts.Count > 0 ? string.Join(" | ", parts) : "Unknown error.";
+        }
+
+        private static string Scrub(CrmSettings settings, string message) =>
+            string.IsNullOrEmpty(message) || string.IsNullOrEmpty(settings.Password) ? message : message.Replace(settings.Password, "********");
 
         public static string BuildConnectionString(CrmSettings s)
         {

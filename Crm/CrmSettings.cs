@@ -17,6 +17,7 @@ namespace D365.OnPrem.McpServer.Crm
         public int TimeoutMinutes { get; set; } = 20;
         public bool ReadOnly { get; set; }
         public bool IgnoreSslErrors { get; set; }
+        public bool ForceHttpsEndpoint { get; set; }
         public string DefaultSolution { get; set; }
         public int? LanguageCode { get; set; }
         public string OutputDirectory { get; set; }
@@ -35,6 +36,7 @@ namespace D365.OnPrem.McpServer.Crm
                 TimeoutMinutes = int.TryParse(Env("D365_TIMEOUT_MINUTES"), out var t) && t > 0 ? t : 20,
                 ReadOnly = IsTrue(Env("D365_READ_ONLY")),
                 IgnoreSslErrors = IsTrue(Env("D365_IGNORE_SSL_ERRORS")),
+                ForceHttpsEndpoint = IsTrue(Env("D365_FORCE_HTTPS_ENDPOINT")),
                 DefaultSolution = Env("D365_DEFAULT_SOLUTION"),
                 LanguageCode = int.TryParse(Env("D365_LANGUAGE_CODE"), out var l) ? l : (int?)null,
                 OutputDirectory = Env("D365_OUTPUT_DIR")
