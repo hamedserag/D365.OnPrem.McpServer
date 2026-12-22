@@ -83,6 +83,34 @@ Prefer environment variables over the `connect` tool so passwords never appear i
 
 ---
 
+
+## Profiles, manager page and backups
+
+The server keeps its settings in `%APPDATA%\D365McpServer\settings.json` and serves a small manager page on
+`http://localhost:8765/` (next free port up to 8774) while it runs. Ask Claude to **open the manager** (`open_manager`)
+for the link, or open the link saved in `%APPDATA%\D365McpServer\manager-url.txt`. The page only answers on this
+computer, checks the Host and Origin headers, and every request needs the secret token in the link.
+
+- **Profiles**: one per organization (URL, auth type, account, read-only, production, default solution, https-endpoint
+  fallback, backup mode). Passwords are stored in Windows Credential Manager (`D365McpServer:<profile>`), never in files.
+  A *production* profile is always read-only. With no active profile the server uses the `D365_*` variables as before.
+- **Backups** before updates and deletes, per profile: `auto` (default), `ask` (Claude asks you; tool calls fail with
+  `BACKUP_DECISION_REQUIRED` until `set_backup_decision` is called) or `off`. Retention: maximum age, maximum count and
+  maximum total size, a warning at a percentage of the size limit, and either *delete oldest* or *skip new* when full.
+  Pinned backups never expire. Restore works for records, columns, entity settings, relationships, global option sets
+  and solutions (re-import); other snapshots are kept for reference.
+- **Activity log** of every write (`activity.jsonl`).
+
+| Tool | Purpose |
+| --- | --- |
+| `list_profiles`, `switch_profile`, `open_manager` | Choose the organization; get the manager link |
+| `backup_status`, `list_backups`, `backup_solution`, `restore_backup`, `pin_backup`, `delete_backup`, `set_backup_decision` | Backups |
+| `export_translations`, `import_translations`, `find_missing_labels` | Translations (default language 1025, Arabic) |
+| `unpack_solution`, `pack_solution` | SolutionPackager (bundled in `tools\`) |
+
+Settings: `D365_PROFILE` picks a profile regardless of the active one; `D365_SETTINGS_DIR` moves the settings folder;
+`D365_MANAGER_DISABLED=true` turns the page off.
+
 ## Client setup
 
 ### Claude Code
