@@ -21,6 +21,7 @@
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.51" />
     <PackageReference Include="Microsoft.CrmSdk.XrmTooling.CoreAssembly" Version="9.1.1.103" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="System.Reflection.Metadata" Version="8.0.1" />
     <!-- Only for SolutionPackager.exe, copied to tools\ below. -->
     <PackageReference Include="Microsoft.CrmSdk.CoreTools" Version="9.1.*" ExcludeAssets="all" GeneratePathProperty="true" />
   </ItemGroup>

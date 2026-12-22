@@ -581,7 +581,7 @@ namespace D365.OnPrem.McpServer.Tools
             Section("webresources", "webresource", webResources?.Select(w => Braced(ResolveRecord(conn, "webresource", "name", w))));
             Section("optionsets", "optionset", optionSets?.Select(o => o.Trim()));
             Section("dashboards", "dashboard", dashboards?.Select(d => Braced(Guid.Parse(d))));
-            Section("sitemaps", "sitemap", siteMaps?.Select(s => Braced(ResolveRecord(conn, "sitemap", "sitemapuniquename", s))));
+            Section("sitemaps", "sitemap", siteMaps?.Select(s => Braced(ResolveRecord(conn, "sitemap", "sitemapnameunique", s))));
             Section("appmodules", "appmodule", appModules?.Select(a => Braced(ResolveRecord(conn, "appmodule", "uniquename", a))));
             if (!root.HasElements) throw new ArgumentException("Specify at least one component to publish.");
             return root.ToString(SaveOptions.DisableFormatting);
