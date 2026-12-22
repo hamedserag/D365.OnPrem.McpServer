@@ -1,0 +1,22 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish
+        run: dotnet publish D365.OnPrem.McpServer.csproj -c Release -o publish
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: D365.OnPrem.McpServer-${{ github.ref_name }}-${{ github.sha }}
+          path: publish/
