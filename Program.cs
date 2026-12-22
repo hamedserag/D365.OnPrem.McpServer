@@ -23,7 +23,7 @@ Workflow tips:
   (open_manager gives the link); list_profiles / switch_profile move between them. Production profiles are always read-only.
 - Before updates and deletes the server backs up what changes (profile backup mode: auto, ask or off). In 'ask' mode a change fails with
   BACKUP_DECISION_REQUIRED: ask the user, call set_backup_decision ('backup' or 'skip'), then repeat the call. Tool results may carry
-  "Warnings" (backup skipped, storage near its limit): pass those on to the user. list_backups / restore_backup undo changes.
+  ""Warnings"" (backup skipped, storage near its limit): pass those on to the user. list_backups / restore_backup undo changes.
 - Curated tools cover common customization tasks (solutions, publishers, entities, attributes, relationships, option sets, forms, views, web resources, publish, import/export, dependencies).
 - ANY other SDK message (about 390, e.g. InsertStatusValue, CreateEntityKey, RetrieveEntityChanges, AddPrivilegesRole, custom actions) can be run with execute_sdk_message.
   Use list_sdk_messages to discover and describe_sdk_message to get the exact parameter JSON shape BEFORE calling execute_sdk_message; use describe_sdk_type for nested types.
