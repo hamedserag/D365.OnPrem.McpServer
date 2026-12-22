@@ -217,7 +217,12 @@ namespace D365.OnPrem.McpServer.Crm
             var client = new CrmServiceClient(BuildConnectionString(settings));
             if (!client.IsReady)
             {
-                var error = client.LastCrmException?.Message ?? client.LastCrmError ?? "Unknown error.";
+                // XrmTooling wraps the real cause ("Unable to Login to Dynamics CRM"); surface the whole chain.
+                var parts = new System.Collections.Generic.List<string>();
+                for (var e = client.LastCrmException; e != null; e = e.InnerException)
+                    if (!string.IsNullOrWhiteSpace(e.Message) && !parts.Contains(e.Message.Trim())) parts.Add(e.Message.Trim());
+                if (!string.IsNullOrWhiteSpace(client.LastCrmError) && !parts.Contains(client.LastCrmError.Trim())) parts.Add(client.LastCrmError.Trim());
+                var error = parts.Count > 0 ? string.Join(" | ", parts) : "Unknown error.";
                 if (!string.IsNullOrEmpty(settings.Password)) error = error.Replace(settings.Password, "********");
                 try { client.Dispose(); } catch { /* ignore */ }
                 throw new InvalidOperationException("Failed to connect to Dynamics 365: " + error);
