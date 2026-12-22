@@ -36,6 +36,9 @@ JSON conventions:
 - EntityReference: ""entity:guid"" or {""LogicalName"":""account"",""Id"":""guid""}. OptionSetValue/Money: plain numbers.
 - Polymorphic metadata (AttributeMetadata, RelationshipMetadata...): add ""$type"", e.g. {""$type"":""StringAttributeMetadata"",...}.
 - Binary (byte[]): base64, or a local file path / {""$file"":""C:\\path""}. Large binary outputs are written to files.
+- Cross-organization tools take profile names: verify_deployment (DEV vs UAT/PROD), create_deployment_baseline / verify_against_baseline,
+  export_step_states / compare_step_states / apply_step_states (apply needs the planFingerprint from compare). Other profiles are opened read-only
+  except the apply target. run_report runs FetchXML with safe paging and exports CSV/XLSX/JSON.
 - Destructive tools (delete_*) cannot be undone; check get_dependencies first.";
 
         private static async Task<int> Main(string[] args)
