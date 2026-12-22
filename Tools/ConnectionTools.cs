@@ -29,6 +29,16 @@ namespace D365.OnPrem.McpServer.Tools
             return Run(() =>
             {
                 var current = Conn.Settings;
+
+                // Never send the configured password to a different server: switching to another
+                // URL (or a full connection string) requires the caller to supply credentials explicitly.
+                var targetsOtherServer = !string.IsNullOrWhiteSpace(connectionString) ||
+                                         (url != null && !SameServer(url, current.Url));
+                if (targetsOtherServer && password == null)
+                    throw new System.ArgumentException(
+                        "Connecting to a different organization URL requires an explicit password (or a connection string with credentials); " +
+                        "the configured D365_PASSWORD is only sent to the configured D365_URL.");
+
                 var settings = new CrmSettings
                 {
                     ConnectionString = connectionString,
@@ -48,6 +58,16 @@ namespace D365.OnPrem.McpServer.Tools
                 Conn.Connect(settings);
                 return Info();
             });
+        }
+
+        private static bool SameServer(string a, string b)
+        {
+            if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
+            if (!System.Uri.TryCreate(a.Trim(), System.UriKind.Absolute, out var ua) ||
+                !System.Uri.TryCreate(b.Trim(), System.UriKind.Absolute, out var ub)) return false;
+            return string.Equals(ua.Scheme, ub.Scheme, System.StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(ua.Host, ub.Host, System.StringComparison.OrdinalIgnoreCase) &&
+                   ua.Port == ub.Port;
         }
 
         [McpServerTool(Name = "connection_info", ReadOnly = true, Idempotent = true)]

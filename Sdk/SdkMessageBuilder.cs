@@ -13,7 +13,7 @@ namespace D365.OnPrem.McpServer.Sdk
     {
         private static readonly string[] ReadOnlyPrefixes =
         {
-            "Retrieve", "Get", "Validate", "WhoAmI", "Is", "Can", "Export", "Download", "Search", "Format",
+            "Retrieve", "Get", "Validate", "WhoAmI", "Is", "CanBeReferenced", "CanBeReferencing", "CanManyToMany", "Export", "Download", "Search", "Format",
             "FetchXmlToQueryExpression", "QueryExpressionToFetchXml", "QuerySchedule", "QueryMultipleSchedules",
             "LocalTimeFromUtcTime", "UtcTimeFromLocalTime", "ExpandCalendar", "FindParent", "FullTextSearch", "InitializeFrom",
             "ExecuteFetch", "ExecuteByIdSavedQuery", "ExecuteByIdUserQuery", "CheckIncomingEmail", "CheckPromoteEmail"
