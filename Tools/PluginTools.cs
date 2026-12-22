@@ -27,12 +27,20 @@ namespace D365.OnPrem.McpServer.Tools
         [Description("List registered plugin assemblies: name, version, isolation mode, source, and their plugin / workflow activity types.")]
         public string ListPluginAssemblies(
             [Description("Optional substring filter on the assembly name.")] string filter = null,
-            [Description("Include Microsoft's own assemblies (default false).")] bool includeSystem = false) => Run(() =>
+            [Description("Include Microsoft's own assemblies such as ActivityFeeds (default false).")] bool includeSystem = false) => Run(() =>
         {
             var q = new QueryExpression("pluginassembly") { ColumnSet = new ColumnSet("name", "version", "isolationmode", "sourcetype", "publickeytoken", "modifiedon", "ismanaged") };
             q.Orders.Add(new OrderExpression("name", OrderType.Ascending));
             if (!string.IsNullOrWhiteSpace(filter)) q.Criteria.AddCondition("name", ConditionOperator.Like, "%" + filter.Trim() + "%");
-            if (!includeSystem) q.Criteria.AddCondition("name", ConditionOperator.NotLike, "Microsoft.%");
+            if (!includeSystem)
+            {
+                q.Criteria.AddCondition("name", ConditionOperator.NotLike, "Microsoft.%");
+                // Microsoft's own assemblies (ActivityFeeds etc.) are signed with Microsoft's public key token.
+                var notMicrosoft = new FilterExpression(LogicalOperator.Or);
+                notMicrosoft.AddCondition("publickeytoken", ConditionOperator.Null);
+                notMicrosoft.AddCondition("publickeytoken", ConditionOperator.NotIn, "31bf3856ad364e35", "b77a5c561934e089", "b03f5f7f11d50a3a");
+                q.Criteria.AddFilter(notMicrosoft);
+            }
             var assemblies = Conn.RetrieveMultiple(q).Entities;
 
             var types = new QueryExpression("plugintype") { ColumnSet = new ColumnSet("typename", "pluginassemblyid", "isworkflowactivity", "workflowactivitygroupname") };

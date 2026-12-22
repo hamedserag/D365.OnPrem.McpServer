@@ -21,7 +21,7 @@ namespace D365.OnPrem.McpServer.Backup
         public byte[] SolutionZip { get; set; }
     }
 
-    public enum SnapshotKind { None, Record, SolutionExport, Entity, Attribute, Relationship, GlobalOptionSet, ImportedSolution }
+    public enum SnapshotKind { None, Record, SolutionExport, Entity, Attribute, Relationship, GlobalOptionSet, ImportedSolution, BulkRecords }
 
     public static class WriteClassifier
     {

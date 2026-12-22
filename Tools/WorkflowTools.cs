@@ -137,7 +137,7 @@ namespace D365.OnPrem.McpServer.Tools
         });
 
         [McpServerTool(Name = "clone_workflow")]
-        [Description("Copy an existing process into a new draft, optionally retargeting it: text replacements are applied to the XAML (e.g. field or entity names, " +
+        [Description("Copy an existing process (workflow, business rule, action) into a new draft, optionally retargeting it. Business rules keep their client-side logic (clientdata): text replacements are applied to the XAML (e.g. field or entity names, " +
                      "{\"new_oldfield\":\"new_newfield\"}) and a new primary entity can be set. Optionally activates the copy to validate it.")]
         public string CloneWorkflow(
             [Description("Source workflow id or exact name.")] string sourceWorkflow,

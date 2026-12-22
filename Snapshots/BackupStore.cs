@@ -205,6 +205,69 @@ namespace D365.OnPrem.McpServer.Backup
             return id;
         }
 
+        /// <summary>
+        /// Before a bulk update (e.g. a data import): keep the current values of <paramref name="columns"/> for the
+        /// records about to change, so restore_backup can put them back. Honours the profile's backup mode.
+        /// </summary>
+        public string BeforeBulkUpdate(string operation, string entity, IList<Guid> ids, IList<string> columns, CrmConnection conn)
+        {
+            if (ids == null || ids.Count == 0) return null;
+            var mode = (conn.Settings.BackupMode ?? "auto").ToLowerInvariant();
+            if (mode == "off") return null;
+            if (mode == "ask")
+            {
+                var decision = TakeDecision(conn.Settings.ProfileName);
+                if (decision == null) throw new BackupDecisionRequiredException($"{ids.Count} {entity} records ({operation})");
+                if (decision == "skip") return null;
+            }
+            var b = _settings.Current.Backup;
+            if (b.OnFull == "skipNew" && TotalBytes() >= (long)b.MaxTotalMB * 1024 * 1024)
+            {
+                Warn($"Backup skipped for {operation} of {ids.Count} {entity} records: backups have reached the {b.MaxTotalMB} MB limit.");
+                return null;
+            }
+            try
+            {
+                var md = conn.GetEntityMetadata(entity);
+                var cols = columns.Where(c => md.Attributes.Any(a => a.LogicalName == c)).Distinct().ToArray();
+                var coll = new EntityCollection { EntityName = entity };
+                foreach (var chunk in ids.Distinct().Select((id, i) => new { id, i }).GroupBy(x => x.i / 200, x => x.id))
+                {
+                    var q = new QueryExpression(entity) { ColumnSet = new ColumnSet(cols) };
+                    q.Criteria.AddCondition(md.PrimaryIdAttribute, ConditionOperator.In, chunk.Cast<object>().ToArray());
+                    coll.Entities.AddRange(conn.RetrieveMultiple(q).Entities);
+                }
+                var profile = SafeName(conn.Settings.ProfileName ?? "environment");
+                var id = $"{DateTime.Now:yyyyMMdd-HHmmss-fff}-{SafeName(operation)}-{Guid.NewGuid().ToString("N").Substring(0, 6)}";
+                var dir = Path.Combine(Root, profile, id);
+                Directory.CreateDirectory(dir);
+                WriteDataContract(Path.Combine(dir, "snapshot.xml"), coll);
+                try { File.WriteAllText(Path.Combine(dir, "snapshot.json"), JsonSerializer?.Invoke(coll) ?? string.Empty); } catch { }
+                var meta = new JObject
+                {
+                    ["Id"] = id,
+                    ["Profile"] = conn.Settings.ProfileName ?? "(environment)",
+                    ["Organization"] = conn.Settings.Url,
+                    ["Operation"] = operation,
+                    ["Target"] = $"{coll.Entities.Count} {entity} records ({string.Join(", ", cols.Take(8))}{(cols.Length > 8 ? ", ..." : string.Empty)})",
+                    ["Kind"] = SnapshotKind.BulkRecords.ToString(),
+                    ["Columns"] = new JArray(cols),
+                    ["EntityName"] = entity,
+                    ["CreatedUtc"] = DateTime.UtcNow.ToString("o"),
+                    ["Pinned"] = false,
+                    ["Restorable"] = true
+                };
+                File.WriteAllText(Path.Combine(dir, "meta.json"), meta.ToString(Newtonsoft.Json.Formatting.Indented));
+                Enforce();
+                return id;
+            }
+            catch (Exception ex) when (!(ex is BackupDecisionRequiredException))
+            {
+                Warn($"Backup failed for {operation} of {ids.Count} {entity} records, the change went ahead without one: {conn.Scrub(ex.Message)}");
+                return null;
+            }
+        }
+
         /// <summary>Manual backup: export an unmanaged solution now, whatever the backup mode.</summary>
         public string BackupSolution(string uniqueName, CrmConnection conn)
         {
@@ -397,6 +460,28 @@ namespace D365.OnPrem.McpServer.Backup
                     else conn.Execute(new UpdateOptionSetRequest { OptionSet = om, MergeLabels = false });
                     Publish(conn, $"<optionsets><optionset>{om.Name}</optionset></optionsets>");
                     return Done(meta, (op == "DeleteOptionSet" ? "Re-created" : "Restored") + " option set " + om.Name);
+                }
+                case SnapshotKind.BulkRecords:
+                {
+                    var coll = (EntityCollection)ReadDataContract(Path.Combine(dir, "snapshot.xml"), typeof(EntityCollection));
+                    var entityName = (string)meta["EntityName"];
+                    var md = conn.GetEntityMetadata(entityName);
+                    int ok = 0, failed = 0;
+                    foreach (var e in coll.Entities)
+                    {
+                        var u = new Entity(e.LogicalName, e.Id);
+                        foreach (var a in e.Attributes)
+                        {
+                            var am = md.Attributes.FirstOrDefault(x => x.LogicalName == a.Key);
+                            if (am != null && am.IsValidForUpdate == true && am.AttributeOf == null && a.Key != md.PrimaryIdAttribute && a.Key != "statecode" && a.Key != "statuscode")
+                                u[a.Key] = a.Value;
+                        }
+                        // Columns that were empty before the change are absent from the snapshot; clear them again.
+                        foreach (var c in (meta["Columns"] as JArray)?.Select(t => (string)t) ?? Enumerable.Empty<string>())
+                            if (!u.Contains(c) && md.Attributes.Any(x => x.LogicalName == c && x.IsValidForUpdate == true)) u[c] = null;
+                        try { conn.Update(u); ok++; } catch { failed++; }
+                    }
+                    return Done(meta, $"Restored {ok} {entityName} records" + (failed > 0 ? $", {failed} failed (deleted or locked)" : string.Empty) + " (status fields are not restored)");
                 }
                 default:
                     throw new InvalidOperationException("Unknown backup kind.");
