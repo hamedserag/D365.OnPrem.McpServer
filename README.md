@@ -121,6 +121,10 @@ Settings: `D365_PROFILE` picks a profile regardless of the active one; `D365_SET
 | Processes | `list_workflows` (workflows, business rules, actions, dialogs, BPFs), `get_workflow`, `set_workflow_state`, `update_workflow`, `clone_workflow`, `delete_workflow` |
 | Ribbon | `get_ribbon` (full merged ribbon to a file), `get_ribbon_diff`, `set_ribbon_diff` (temporary solution, like Ribbon Workbench) |
 | Site maps and apps | `list_sitemaps`, `get_sitemap`, `update_sitemap`, `list_apps`, `get_app_components`, `add_app_components`, `remove_app_components`, `validate_app`, `publish_app` |
+| Data import | `import_data`: CSV / Excel into create, update or upsert; dry run by default; lookups by name or GUID; choices by label; batched; failure report; bulk backup of overwritten values |
+| Dashboards and charts | `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `list_charts`, `get_chart`, `create_chart`, `update_chart` |
+| Reports | `list_reports`, `download_report`, `upload_report` (RDL, related entities, categories, display areas) |
+| Organization and email | `get_org_settings`, `update_org_settings` (allow-listed settings only), `list_mailboxes`, `test_mailbox`, `list_email_server_profiles` |
 
 Notes: activating a process compiles its XAML on the server, so `update_workflow` and `clone_workflow` report activation
 errors and leave the process as a draft. `get_ribbon_diff` creates and removes a temporary solution, so it needs a
