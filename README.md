@@ -126,6 +126,8 @@ Settings: `D365_PROFILE` picks a profile regardless of the active one; `D365_SET
 | Reports | `list_reports`, `download_report`, `upload_report` (RDL, related entities, categories, display areas) |
 | Organization and email | `get_org_settings`, `update_org_settings` (allow-listed settings only), `list_mailboxes`, `test_mailbox`, `list_email_server_profiles` |
 | Analysis (ported from CRM Developer Toolkit) | `describe_data_model` (agent context: entities, columns, relationships, EN/AR choices; by entity list or solution), `get_choices`, `analyze_webresource` (where used, what it references, missing handler functions, unused libraries, undeclared namespace dependencies, untracked references), `resolve_solution_dependencies` (preview / apply), `explain_user_access`, `export_security_model` (xlsx) |
+| Across organizations (ported from CRM Developer Toolkit) | `verify_deployment` (two profiles: PASS / MISMATCH / MISSING / EXTRA / UNVERIFIED per component, Markdown + JSON report), `create_deployment_baseline` / `verify_against_baseline` (portable baseline file; MCP's own format), `export_step_states` / `compare_step_states` / `apply_step_states` (plugin step on/off sync, same `crm-plugin-step-states/v1` file format as the extension; apply re-checks a plan fingerprint, backs up first, stops at the first error and reads back) |
+| Reporting | `run_report` (FetchXML with paging-cookie and repeated-page guards, formatted values, CSV / XLSX / JSON export) |
 
 Notes: activating a process compiles its XAML on the server, so `update_workflow` and `clone_workflow` report activation
 errors and leave the process as a draft. `get_ribbon_diff` creates and removes a temporary solution, so it needs a
