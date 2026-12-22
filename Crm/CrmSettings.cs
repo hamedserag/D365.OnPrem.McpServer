@@ -54,7 +54,8 @@ namespace D365.OnPrem.McpServer.Crm
                 Password = password,
                 HomeRealmUri = p.HomeRealmUri,
                 TimeoutMinutes = p.TimeoutMinutes > 0 ? p.TimeoutMinutes : 20,
-                ReadOnly = p.EffectiveReadOnly,
+                // D365_READ_ONLY=true can only tighten a profile (e.g. for a local agent), never loosen it.
+                ReadOnly = p.EffectiveReadOnly || IsTrue(Env("D365_READ_ONLY")),
                 Production = p.Production,
                 IgnoreSslErrors = p.IgnoreSslErrors,
                 ForceHttpsEndpoint = p.ForceHttpsEndpoint,

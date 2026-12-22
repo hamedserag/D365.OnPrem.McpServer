@@ -51,7 +51,9 @@ namespace D365.OnPrem.McpServer.Ui
             try
             {
                 _token = LoadOrCreateToken();
-                var first = _store.Current.ManagerPort;
+                // 8765 was the old default and is also Local CodeBuddy's port; move off it. D365_MANAGER_PORT overrides.
+                var first = int.TryParse(Environment.GetEnvironmentVariable("D365_MANAGER_PORT"), out var envPort) && envPort >= 1024 && envPort <= 65000
+                    ? envPort : (_store.Current.ManagerPort == 8765 ? 8790 : _store.Current.ManagerPort);
                 for (var port = first; port < first + 10 && _listener == null; port++)
                 {
                     var l = new HttpListener();

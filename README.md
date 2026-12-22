@@ -87,7 +87,7 @@ Prefer environment variables over the `connect` tool so passwords never appear i
 ## Profiles, manager page and backups
 
 The server keeps its settings in `%APPDATA%\D365McpServer\settings.json` and serves a small manager page on
-`http://localhost:8765/` (next free port up to 8774) while it runs. Ask Claude to **open the manager** (`open_manager`)
+`http://localhost:8790/` (next free port up to 8799; `D365_MANAGER_PORT` overrides) while it runs. Ask Claude to **open the manager** (`open_manager`)
 for the link, or open the link saved in `%APPDATA%\D365McpServer\manager-url.txt`. The page only answers on this
 computer, checks the Host and Origin headers, and every request needs the secret token in the link.
 
@@ -267,6 +267,35 @@ Example:
 - **byte[]** — base64, a local file path, or `{"$file":"C:\\path\\file.zip"}`. Large binary results are written to files.
 
 ---
+
+## Using it from a local agent (Local CodeBuddy, Ollama models)
+
+Small local models struggle with a long tool list. Two environment variables help:
+
+| Variable | Effect |
+|---|---|
+| `D365_TOOLS` | Publish only some tools: `all` (default), `readonly`, `lite` (about 25 read-only tools for exploring an org), tool names, or a mix such as `lite,run_report,-get_choices` |
+| `D365_READ_ONLY=true` | Force read-only even when the active profile allows changes (it can only tighten a profile) |
+| `D365_PROFILE` | Pin the profile this instance uses, independent of the active profile |
+| `D365_MANAGER_DISABLED=true` | Do not start a second manager page for this instance |
+
+Example (DeepSeek Harness `@deepseek-ai/dsh-mcp-client` entry):
+
+```yaml
+- insert:
+    - id: mcp-d365
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: d365
+        transport: stdio
+        command: "C:\\Tools\\D365McpServer\\D365.OnPrem.McpServer.exe"
+        env:
+          D365_TOOLS: lite
+          D365_READ_ONLY: "true"
+          D365_PROFILE: MCIDEV
+          D365_MANAGER_DISABLED: "true"
+        toolCallTimeoutMs: 120000
+```
 
 ## Safety
 

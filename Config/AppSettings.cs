@@ -10,7 +10,7 @@ namespace D365.OnPrem.McpServer.Config
     public sealed class AppSettings
     {
         public string ActiveProfile { get; set; }
-        public int ManagerPort { get; set; } = 8765;
+        public int ManagerPort { get; set; } = 8790;
         public BackupSettings Backup { get; set; } = new BackupSettings();
         public List<Profile> Profiles { get; set; } = new List<Profile>();
 

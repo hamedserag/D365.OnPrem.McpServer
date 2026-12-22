@@ -84,6 +84,8 @@ JSON conventions:
                     })
                     .WithStdioServerTransport()
                     .WithToolsFromAssembly();
+                // D365_TOOLS can publish a subset (e.g. "lite" for small local models).
+                builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<ModelContextProtocol.Server.McpServerOptions>, D365.OnPrem.McpServer.Tools.ToolFilter>();
 
                 var host = builder.Build();
                 var backups = host.Services.GetRequiredService<BackupStore>();
