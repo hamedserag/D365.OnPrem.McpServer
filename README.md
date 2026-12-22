@@ -125,6 +125,7 @@ Settings: `D365_PROFILE` picks a profile regardless of the active one; `D365_SET
 | Dashboards and charts | `list_dashboards`, `get_dashboard`, `create_dashboard`, `update_dashboard`, `list_charts`, `get_chart`, `create_chart`, `update_chart` |
 | Reports | `list_reports`, `download_report`, `upload_report` (RDL, related entities, categories, display areas) |
 | Organization and email | `get_org_settings`, `update_org_settings` (allow-listed settings only), `list_mailboxes`, `test_mailbox`, `list_email_server_profiles` |
+| Analysis (ported from CRM Developer Toolkit) | `describe_data_model` (agent context: entities, columns, relationships, EN/AR choices; by entity list or solution), `get_choices`, `analyze_webresource` (where used, what it references, missing handler functions, unused libraries, undeclared namespace dependencies, untracked references), `resolve_solution_dependencies` (preview / apply), `explain_user_access`, `export_security_model` (xlsx) |
 
 Notes: activating a process compiles its XAML on the server, so `update_workflow` and `clone_workflow` report activation
 errors and leave the process as a draft. `get_ribbon_diff` creates and removes a temporary solution, so it needs a
