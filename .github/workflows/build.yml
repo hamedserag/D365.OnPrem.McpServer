@@ -15,6 +15,12 @@ jobs:
           dotnet-version: 8.0.x
       - name: Publish
         run: dotnet publish D365.OnPrem.McpServer.csproj -c Release -o publish
+      - name: Check bundled tools
+        shell: pwsh
+        run: |
+          if (-not (Test-Path publish/tools/SolutionPackager.exe)) { throw "SolutionPackager.exe missing from publish/tools" }
+          Get-ChildItem publish/tools | Select-Object -First 5 Name
+          if (-not (Test-Path publish/D365.OnPrem.McpServer.exe)) { throw "server exe missing" }
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
