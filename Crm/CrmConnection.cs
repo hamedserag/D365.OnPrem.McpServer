@@ -385,12 +385,24 @@ namespace D365.OnPrem.McpServer.Crm
                             credentials.UserName.Password = settings.Password;
                         }
 
-                        var proxy = new Microsoft.Xrm.Sdk.Client.OrganizationServiceProxy(management, credentials)
+                        Microsoft.Xrm.Sdk.Client.OrganizationServiceProxy proxy;
+                        if (management.AuthenticationType != Microsoft.Xrm.Sdk.Client.AuthenticationProviderType.ActiveDirectory &&
+                            !string.IsNullOrWhiteSpace(settings.HomeRealmUri))
                         {
-                            Timeout = TimeSpan.FromMinutes(settings.TimeoutMinutes)
-                        };
-                        if (!string.IsNullOrWhiteSpace(settings.HomeRealmUri))
-                            proxy.HomeRealmUri = new Uri(settings.HomeRealmUri.Trim());
+                            // The SDK only takes a home realm through Authenticate (the proxy's HomeRealmUri is read-only).
+                            var token = management.Authenticate(new Microsoft.Xrm.Sdk.Client.AuthenticationCredentials
+                            {
+                                ClientCredentials = credentials,
+                                HomeRealm = new Uri(settings.HomeRealmUri.Trim())
+                            });
+                            proxy = new Microsoft.Xrm.Sdk.Client.OrganizationServiceProxy(management, token.SecurityTokenResponse);
+                        }
+                        else
+                        {
+                            // With client credentials the proxy signs in itself and renews the ADFS token when it expires.
+                            proxy = new Microsoft.Xrm.Sdk.Client.OrganizationServiceProxy(management, credentials);
+                        }
+                        proxy.Timeout = TimeSpan.FromMinutes(settings.TimeoutMinutes);
                         proxy.Execute(new Microsoft.Crm.Sdk.Messages.WhoAmIRequest()); // fail fast on bad credentials
 
 #pragma warning disable CS0618 // the proxy constructor is the supported way to wrap a pre-built on-prem connection
