@@ -84,6 +84,7 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}tr:la
           <label>Language code<input name="LanguageCode" type="number" placeholder="Org default"></label>
           <label>Timeout (minutes)<input name="TimeoutMinutes" type="number" min="1" value="20"></label>
           <label>ADFS home realm URI<input name="HomeRealmUri" placeholder="IFD / Claims only"></label>
+          <label style="grid-column:span 2">Saved metadata file<input name="MetadataFile" placeholder="C:\path\org.wsdl — only if ?wsdl is blocked by a proxy/WAF"><span class="hint">Saved copy of &lt;org url&gt;/XRMServices/2011/Organization.svc?singleWsdl, used instead of downloading it.</span></label>
           <label style="grid-column:1/-1">Notes<textarea name="Notes" rows="2"></textarea></label>
         </div>
         <div class="row" style="margin-top:16px"><button class="b p" type="submit">Save</button><button class="b" type="button" id="edTest">Test connection</button><button class="b" type="button" id="edCancel">Cancel</button><span class="sub" id="edMsg"></span></div>
@@ -168,12 +169,12 @@ form.Production.onchange=()=>{if(form.Production.checked)form.ReadOnly.checked=t
 function edit(p){
   editing=p?p.Name:null;$("#edTitle").textContent=p?"Edit "+p.Name:"New profile";$("#edMsg").textContent="";
   const d=p||{AuthType:"AD",ReadOnly:true,BackupMode:"auto",TimeoutMinutes:20};
-  for(const k of["Name","Url","AuthType","Domain","Username","DefaultSolution","LanguageCode","TimeoutMinutes","HomeRealmUri","Notes","BackupMode"])form[k].value=d[k]??"";
+  for(const k of["Name","Url","AuthType","Domain","Username","DefaultSolution","LanguageCode","TimeoutMinutes","HomeRealmUri","MetadataFile","Notes","BackupMode"])form[k].value=d[k]??"";
   for(const k of["UseWindowsLogin","ReadOnly","Production","ForceHttpsEndpoint","IgnoreSslErrors"])form[k].checked=!!d[k];
   form.password.value="";$("#pwHint").textContent=p&&p.HasPassword?"A password is saved. Leave empty to keep it.":"";
   form.ReadOnly.disabled=form.Production.checked;syncAcct();$("#editor").classList.remove("hidden");form.Name.focus();
 }
-function readForm(){const p={};for(const k of["Name","Url","AuthType","Domain","Username","DefaultSolution","HomeRealmUri","Notes","BackupMode"])p[k]=form[k].value.trim()||null;
+function readForm(){const p={};for(const k of["Name","Url","AuthType","Domain","Username","DefaultSolution","HomeRealmUri","MetadataFile","Notes","BackupMode"])p[k]=form[k].value.trim()||null;
   for(const k of["UseWindowsLogin","ReadOnly","Production","ForceHttpsEndpoint","IgnoreSslErrors"])p[k]=form[k].checked;
   p.LanguageCode=form.LanguageCode.value?parseInt(form.LanguageCode.value,10):null;p.TimeoutMinutes=parseInt(form.TimeoutMinutes.value,10)||20;if(p.Production)p.ReadOnly=true;return p}
 $("#newProfile").onclick=()=>edit(null);
