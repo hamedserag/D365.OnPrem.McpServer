@@ -77,6 +77,7 @@ Settings are read from environment variables, normally set in the MCP client con
 | `D365_LANGUAGE_CODE` | Base language for plain-string labels (defaults to org base language) |
 | `D365_IGNORE_SSL_ERRORS` | `true` accepts self-signed certificates (dev only) |
 | `D365_FORCE_HTTPS_ENDPOINT` | `true` skips the standard login and goes straight to the https-endpoint connection (for an http deployment behind an SSL proxy; AD auth only). Without it, that connection is tried automatically when the standard login fails on an https URL. |
+| `D365_METADATA_FILE` | Path to a saved copy of `<org url>/XRMServices/2011/Organization.svc?singleWsdl`. The server reads the service description from this file instead of downloading it — for deployments where a proxy/WAF blocks the `?wsdl` metadata URLs (403) but allows normal SOAP calls. Save the file once from a machine that can reach the metadata (for example the CRM server). Works with AD and IFD/Claims. Also available per profile as `MetadataFile`. |
 | `D365_OUTPUT_DIR` | Where exports and large outputs are written; default `%TEMP%\D365.OnPrem.McpServer` |
 
 Prefer environment variables over the `connect` tool so passwords never appear in chat.
@@ -347,6 +348,7 @@ It writes `artifacts\D365.OnPrem.McpServer-v<version>-<yyyy-MM-dd>.zip` and prin
 |---|---|
 | Login fails (AD) | `D365_AUTH_TYPE=AD`, domain format `DOMAIN\user` or `D365_DOMAIN` |
 | Login fails (IFD/Claims) | `D365_AUTH_TYPE=IFD` / `Claims`, `D365_HOME_REALM_URI` |
+| `Metadata contains a reference that cannot be resolved ... ?wsdl ... (403) Forbidden` | A proxy/WAF blocks the metadata URLs. Save `Organization.svc?singleWsdl` from inside the network and set `D365_METADATA_FILE` |
 | Certificate errors (dev) | `D365_IGNORE_SSL_ERRORS=true` |
 | Import/publish times out | Raise `D365_TIMEOUT_MINUTES` |
 | Change not visible in UI | Publish the entity or all customizations |

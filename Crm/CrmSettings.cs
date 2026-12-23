@@ -15,6 +15,8 @@ namespace D365.OnPrem.McpServer.Crm
         public string Domain { get; set; }
         public string AuthType { get; set; } = "AD";
         public string HomeRealmUri { get; set; }
+        /// <summary>Saved Organization.svc?singleWsdl file used instead of downloading metadata (D365_METADATA_FILE).</summary>
+        public string MetadataFile { get; set; }
         public int TimeoutMinutes { get; set; } = 20;
         public bool ReadOnly { get; set; }
         public bool IgnoreSslErrors { get; set; }
@@ -53,6 +55,7 @@ namespace D365.OnPrem.McpServer.Crm
                 Username = p.UseWindowsLogin ? null : p.Username,
                 Password = password,
                 HomeRealmUri = p.HomeRealmUri,
+                MetadataFile = string.IsNullOrWhiteSpace(p.MetadataFile) ? null : p.MetadataFile.Trim(),
                 TimeoutMinutes = p.TimeoutMinutes > 0 ? p.TimeoutMinutes : 20,
                 // D365_READ_ONLY=true can only tighten a profile (e.g. for a local agent), never loosen it.
                 ReadOnly = p.EffectiveReadOnly || IsTrue(Env("D365_READ_ONLY")),
@@ -77,6 +80,7 @@ namespace D365.OnPrem.McpServer.Crm
                 Domain = Env("D365_DOMAIN"),
                 AuthType = Env("D365_AUTH_TYPE") ?? "AD",
                 HomeRealmUri = Env("D365_HOME_REALM_URI"),
+                MetadataFile = Env("D365_METADATA_FILE"),
                 TimeoutMinutes = int.TryParse(Env("D365_TIMEOUT_MINUTES"), out var t) && t > 0 ? t : 20,
                 ReadOnly = IsTrue(Env("D365_READ_ONLY")),
                 IgnoreSslErrors = IsTrue(Env("D365_IGNORE_SSL_ERRORS")),

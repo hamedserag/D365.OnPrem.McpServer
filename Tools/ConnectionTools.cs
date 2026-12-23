@@ -48,6 +48,8 @@ namespace D365.OnPrem.McpServer.Tools
                     Domain = domain ?? (username != null ? null : current.Domain),
                     AuthType = authType ?? current.AuthType,
                     HomeRealmUri = homeRealmUri ?? current.HomeRealmUri,
+                    // The saved WSDL describes one server; never reuse it for a different URL.
+                    MetadataFile = targetsOtherServer ? null : current.MetadataFile,
                     TimeoutMinutes = current.TimeoutMinutes,
                     ReadOnly = current.ReadOnly,
                     IgnoreSslErrors = current.IgnoreSslErrors,

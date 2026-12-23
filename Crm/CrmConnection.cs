@@ -252,6 +252,10 @@ namespace D365.OnPrem.McpServer.Crm
 
             CrmServiceClient.MaxConnectionTimeout = TimeSpan.FromMinutes(settings.TimeoutMinutes);
 
+            // A saved service description replaces the metadata download (for proxies/WAFs that block ?wsdl).
+            if (!string.IsNullOrWhiteSpace(settings.MetadataFile) && string.IsNullOrWhiteSpace(settings.ConnectionString))
+                return CreateClientFromSavedMetadata(settings);
+
             var httpsFallbackPossible = CanUseHttpsEndpointFallback(settings);
             if (settings.ForceHttpsEndpoint && httpsFallbackPossible)
                 return CreateClientWithHttpsEndpoint(settings, null);
@@ -324,6 +328,106 @@ namespace D365.OnPrem.McpServer.Crm
                     (firstError != null ? "Standard login: " + firstError + " || " : string.Empty) +
                     "https-endpoint fallback: " + fallbackError, ex);
             }
+        }
+
+        /// <summary>
+        /// Connects using a saved copy of the organization service WSDL (D365_METADATA_FILE) instead of downloading it.
+        /// XrmTooling cannot start without the service metadata, and some deployments sit behind a proxy/WAF that
+        /// blocks the ?wsdl URLs while allowing normal SOAP calls. The file is served to the SDK from a loopback HTTPS
+        /// listener only while the service configuration is read; the endpoint is then pointed at the real
+        /// organization URL, so the ADFS token request and every Organization.svc call go over the normal network path.
+        /// </summary>
+        private static CrmServiceClient CreateClientFromSavedMetadata(CrmSettings settings)
+        {
+            var path = Environment.ExpandEnvironmentVariables(settings.MetadataFile.Trim().Trim('"'));
+            if (!File.Exists(path))
+                throw new InvalidOperationException($"Failed to connect to Dynamics 365: the saved metadata file '{path}' (D365_METADATA_FILE) does not exist.");
+            if (!Uri.TryCreate(settings.Url?.Trim(), UriKind.Absolute, out _))
+                throw new InvalidOperationException("Failed to connect to Dynamics 365: D365_URL must be an absolute URL when D365_METADATA_FILE is used.");
+
+            var orgUrl = new Uri(settings.Url.Trim().TrimEnd('/') + "/XRMServices/2011/Organization.svc");
+            var served = 0;
+            var previousValidation = ServicePointManager.ServerCertificateValidationCallback;
+            try
+            {
+                using (var server = new SavedMetadataServer(File.ReadAllBytes(path)))
+                {
+                    var loopbackThumbprint = server.Thumbprint;
+                    // Trust the throwaway loopback certificate by thumbprint; everything else validates as before.
+                    ServicePointManager.ServerCertificateValidationCallback = (sender, cert, chain, errors) =>
+                        errors == System.Net.Security.SslPolicyErrors.None
+                        || (cert != null && string.Equals(cert.GetCertHashString(), loopbackThumbprint, StringComparison.OrdinalIgnoreCase))
+                        || (previousValidation != null && previousValidation(sender, cert, chain, errors));
+
+                    try
+                    {
+                        var management = Microsoft.Xrm.Sdk.Client.ServiceConfigurationFactory
+                            .CreateManagement<IOrganizationService>(server.ServiceUrl);
+                        served = server.RequestsServed;
+                        var endpoint = management.CurrentServiceEndpoint
+                            ?? throw new InvalidOperationException("The saved metadata has no usable Organization.svc endpoint.");
+
+                        endpoint.Address = new System.ServiceModel.EndpointAddress(orgUrl, endpoint.Address.Identity, endpoint.Address.Headers);
+                        if (orgUrl.Scheme == Uri.UriSchemeHttps) endpoint.Binding = ToHttps(endpoint.Binding);
+
+                        var credentials = new System.ServiceModel.Description.ClientCredentials();
+                        if (management.AuthenticationType == Microsoft.Xrm.Sdk.Client.AuthenticationProviderType.ActiveDirectory)
+                        {
+                            credentials.Windows.ClientCredential = string.IsNullOrEmpty(settings.Username)
+                                ? CredentialCache.DefaultNetworkCredentials
+                                : new NetworkCredential(SplitUser(settings, out var domain), settings.Password, domain);
+                        }
+                        else
+                        {
+                            if (string.IsNullOrEmpty(settings.Username) || string.IsNullOrEmpty(settings.Password))
+                                throw new InvalidOperationException("Claims/IFD sign-in needs D365_USERNAME and D365_PASSWORD.");
+                            credentials.UserName.UserName = FederatedUserName(settings);
+                            credentials.UserName.Password = settings.Password;
+                        }
+
+                        var proxy = new Microsoft.Xrm.Sdk.Client.OrganizationServiceProxy(management, credentials)
+                        {
+                            Timeout = TimeSpan.FromMinutes(settings.TimeoutMinutes)
+                        };
+                        if (!string.IsNullOrWhiteSpace(settings.HomeRealmUri))
+                            proxy.HomeRealmUri = new Uri(settings.HomeRealmUri.Trim());
+                        proxy.Execute(new Microsoft.Crm.Sdk.Messages.WhoAmIRequest()); // fail fast on bad credentials
+
+#pragma warning disable CS0618 // the proxy constructor is the supported way to wrap a pre-built on-prem connection
+                        var client = new CrmServiceClient(proxy);
+#pragma warning restore CS0618
+                        if (client.IsReady) return client;
+                        var err = DescribeFailure(client);
+                        try { client.Dispose(); } catch { /* ignore */ }
+                        throw new InvalidOperationException(err);
+                    }
+                    finally
+                    {
+                        if (served == 0) served = server.RequestsServed;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                var parts = new System.Collections.Generic.List<string>();
+                for (var e = ex; e != null; e = e.InnerException)
+                    if (!string.IsNullOrWhiteSpace(e.Message) && !parts.Contains(e.Message.Trim())) parts.Add(e.Message.Trim());
+                throw new InvalidOperationException(
+                    $"Failed to connect to Dynamics 365 using saved metadata '{Path.GetFileName(path)}' (served to the SDK {served} time(s)): " +
+                    Scrub(settings, string.Join(" | ", parts)), ex);
+            }
+            finally
+            {
+                ServicePointManager.ServerCertificateValidationCallback = previousValidation;
+            }
+        }
+
+        /// <summary>ADFS expects DOMAIN\user or a UPN; combine D365_DOMAIN and D365_USERNAME when given separately.</summary>
+        private static string FederatedUserName(CrmSettings s)
+        {
+            var user = s.Username.Trim();
+            if (user.Contains("\\") || user.Contains("@") || string.IsNullOrWhiteSpace(s.Domain)) return user;
+            return s.Domain.Trim() + "\\" + user;
         }
 
         private static System.ServiceModel.Channels.Binding ToHttps(System.ServiceModel.Channels.Binding binding)

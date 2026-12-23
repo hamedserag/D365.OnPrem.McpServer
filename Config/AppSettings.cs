@@ -28,6 +28,12 @@ namespace D365.OnPrem.McpServer.Config
         /// <summary>Sign in as the Windows user running Claude (no stored password).</summary>
         public bool UseWindowsLogin { get; set; }
         public string HomeRealmUri { get; set; }
+        /// <summary>
+        /// Optional path to a saved copy of the organization service WSDL (Organization.svc?singleWsdl).
+        /// When set, the server reads the service description from this file instead of downloading it,
+        /// for deployments where a proxy/WAF blocks the ?wsdl metadata URLs but allows normal SOAP calls.
+        /// </summary>
+        public string MetadataFile { get; set; }
         public bool ReadOnly { get; set; } = true;
         /// <summary>Production profiles are always read-only, whatever ReadOnly says.</summary>
         public bool Production { get; set; }
