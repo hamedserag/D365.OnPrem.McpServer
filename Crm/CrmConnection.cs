@@ -25,6 +25,7 @@ namespace D365.OnPrem.McpServer.Crm
         private CrmSettings _settings;
         private CrmServiceClient _client;
         private int? _orgLanguageCode;
+        private WebApiClient _webApi;
 
         public CrmConnection(CrmSettings settings)
         {
@@ -88,6 +89,20 @@ namespace D365.OnPrem.McpServer.Crm
                 _entityCache.Clear();
                 try { old?.Dispose(); } catch { /* ignore */ }
                 return client;
+            }
+        }
+
+        /// <summary>Web API access for the current settings; signs in on the first call, separately from the SOAP client.</summary>
+        public WebApiClient WebApi
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    if (_webApi != null && ReferenceEquals(_webApi.Settings, _settings)) return _webApi;
+                    // The previous client is not disposed here: another call may still be using it.
+                    return _webApi = new WebApiClient(_settings);
+                }
             }
         }
 
@@ -536,6 +551,7 @@ namespace D365.OnPrem.McpServer.Crm
         public void Dispose()
         {
             try { _client?.Dispose(); } catch { /* ignore */ }
+            try { _webApi?.Dispose(); } catch { /* ignore */ }
         }
     }
 }

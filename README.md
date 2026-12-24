@@ -119,6 +119,7 @@ Settings: `D365_PROFILE` picks a profile regardless of the active one; `D365_SET
 | --- | --- |
 | Plugins | `list_plugin_assemblies`, `list_plugin_steps`, `register_assembly` (registers or updates a DLL and finds its `IPlugin` / `CodeActivity` classes), `register_step`, `update_step`, `set_step_state`, `delete_step`, `register_image`, `delete_image`, `delete_plugin_type`, `unregister_assembly` |
 | Custom APIs | `list_custom_apis`, `get_custom_api`, `create_custom_api` (with parameters and plugin type, in one transaction), `update_custom_api`, `delete_custom_api` |
+| Web API | `odata_request`: call `/api/data/v9.1` directly. Signs in with Windows authentication (AD) or the ADFS login form (IFD/Claims; no multi-factor). GET always works; other methods need a writable profile, and the addressed record is backed up first. Metadata updates and deletes, and `$batch`, are refused |
 | Plugin projects | `create_plugin_project`: signed .NET 4.6.2 project with `PluginBase`, a sample plugin and a GitHub Actions build |
 | Processes | `list_workflows` (workflows, business rules, actions, dialogs, BPFs), `get_workflow`, `set_workflow_state`, `update_workflow`, `clone_workflow`, `delete_workflow` |
 | Ribbon | `get_ribbon` (full merged ribbon to a file), `get_ribbon_diff`, `set_ribbon_diff` (temporary solution, like Ribbon Workbench) |
