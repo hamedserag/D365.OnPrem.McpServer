@@ -117,7 +117,7 @@ async function show(animate){
   const label=s.kind==="click"?"Click":s.kind==="fill"?"Type: "+(s.value||"(empty)"):s.kind==="check"?(s.passed?"✓ ":"✗ ")+s.caption:s.caption;
   const box=el("div",{class:"box",style:`left:${pc.l}%;top:${pc.t}%;width:${pc.w}%;height:${pc.h}%`});
   if(s.kind==="check"&&!s.passed)box.style.borderColor="var(--bad)";
-  const tag=el("div",{class:"tag",style:`left:${Math.min(pc.l,70)}%;top:${pc.t>7?pc.t-4.2:pc.t+pc.h+1}%`},label);
+  const tag=el("div",{class:"tag",style:`left:${Math.min(pc.l,70)}%;top:${pc.t>7?pc.t:pc.t+pc.h}%;transform:translateY(${pc.t>7?"calc(-100% - 7px)":"7px"})`},label);
   world.append(box,tag);
   if(s.kind!=="click"&&s.kind!=="fill")return;
   const target={x:pc.l+pc.w/2,y:pc.t+pc.h/2};
