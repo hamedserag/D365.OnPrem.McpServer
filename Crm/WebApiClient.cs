@@ -24,7 +24,7 @@ namespace D365.OnPrem.McpServer.Crm
     /// Calls the organization's Web API (/api/data/vX.Y) with the profile's credentials.
     /// AD: Windows authentication. IFD/Claims: the same ADFS web sign-in a browser does, keeping the session cookies in memory.
     /// Only the organization's own Web API can be addressed. The password is only posted over https to the sign-in
-    /// server the organization redirects to, and the token only to the organization or the realm it asked for.
+    /// server the organization redirects to, and the token only to the organization, the realm it asked for, or a host in the organization's own domain.
     /// </summary>
     public sealed class WebApiClient : IDisposable
     {
@@ -210,8 +210,11 @@ namespace D365.OnPrem.McpServer.Crm
                 {
                     var target = new Uri(page.Address, token.Action);
                     RequireHttps(target);
-                    if (!tokenHosts.Contains(target.Host))
-                        throw new InvalidOperationException($"Sign-in stopped: the token would have gone to {target.Host}, which the organization did not ask for.");
+                    // ADFS posts to the address registered for CRM, which on IFD is often auth.<domain> even when the
+                    // redirect named only the organization. Accept that from the sign-in server, within CRM's own domain.
+                    var fromSignInServer = stsHost != null && string.Equals(page.Address.Host, stsHost, StringComparison.OrdinalIgnoreCase);
+                    if (!tokenHosts.Contains(target.Host) && !(fromSignInServer && SameParentDomain(target.Host, _organization.Host)))
+                        throw new InvalidOperationException($"Sign-in stopped: the token would have gone to {target.Host}, which is outside the organization's domain.");
                     allowed.Add(target.Host);
                     page = Follow(HttpMethod.Post, target, token.Fields, allowed, tokenHosts, ref stsHost);
                     continue;
@@ -315,6 +318,14 @@ namespace D365.OnPrem.McpServer.Crm
                 }
             }
             throw new InvalidOperationException("The sign-in redirected too many times.");
+        }
+
+        /// <summary>auth.contoso.com and org.contoso.com share "contoso.com"; a bare top-level name is never shared.</summary>
+        private static bool SameParentDomain(string host, string organizationHost)
+        {
+            var dot = organizationHost.IndexOf('.');
+            var parent = dot < 0 ? string.Empty : organizationHost.Substring(dot);
+            return parent.IndexOf('.', 1) > 0 && host.EndsWith(parent, StringComparison.OrdinalIgnoreCase);
         }
 
         private static void RequireHttps(Uri address)
