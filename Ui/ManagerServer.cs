@@ -177,6 +177,8 @@ namespace D365.OnPrem.McpServer.Ui
                 case "PUT /api/profiles": return SaveProfile(body);
                 case "DELETE /api/profiles": return DeleteProfile(Str(body, "name"));
                 case "POST /api/profiles/test": return TestProfile(body);
+                case "PUT /api/test-users": return SaveTestUser(body);
+                case "DELETE /api/test-users": return DeleteTestUser(Str(body, "profile"), Str(body, "key"));
                 case "POST /api/active": return SetActive(Str(body, "name"));
 
                 case "PUT /api/backup-settings":
@@ -216,6 +218,8 @@ namespace D365.OnPrem.McpServer.Ui
                 var o = JObject.FromObject(p);
                 o["HasPassword"] = !p.UseWindowsLogin && CredentialStore.Exists(p.CredentialTarget);
                 o["EffectiveReadOnly"] = p.EffectiveReadOnly;
+                foreach (JObject t in (JArray)o["TestUsers"])
+                    t["HasPassword"] = CredentialStore.Exists(p.TestCredentialTarget((string)t["Key"]));
                 return o;
             }));
             return new JObject
@@ -246,6 +250,10 @@ namespace D365.OnPrem.McpServer.Ui
             p.Url = p.Url?.Trim();
             if (p.Production) p.ReadOnly = true;
 
+            // The profile form does not carry the test users; keep the ones already saved.
+            var previous = _store.Current.Find(string.IsNullOrEmpty(original) ? p.Name : original);
+            p.TestUsers = previous?.TestUsers ?? new System.Collections.Generic.List<TestUser>();
+
             string oldSecret = null;
             var renamed = !string.IsNullOrEmpty(original) && !string.Equals(original, p.Name, StringComparison.OrdinalIgnoreCase);
             if (renamed) oldSecret = CredentialStore.Read(CredentialStore.TargetFor(original));
@@ -266,6 +274,13 @@ namespace D365.OnPrem.McpServer.Ui
             {
                 if (oldSecret != null) CredentialStore.Save(p.CredentialTarget, p.Username, oldSecret);
                 CredentialStore.Delete(CredentialStore.TargetFor(original));
+                var oldPrefix = CredentialStore.TargetFor(original) + ":test:";
+                foreach (var t in p.TestUsers)
+                {
+                    var secret = CredentialStore.Read(oldPrefix + t.Key.ToLowerInvariant());
+                    if (secret != null) CredentialStore.Save(p.TestCredentialTarget(t.Key), t.Account, secret);
+                    CredentialStore.Delete(oldPrefix + t.Key.ToLowerInvariant());
+                }
             }
             if (p.UseWindowsLogin || clearPassword) CredentialStore.Delete(p.CredentialTarget);
             else if (!string.IsNullOrEmpty(password)) CredentialStore.Save(p.CredentialTarget, p.Username, password);
@@ -278,6 +293,9 @@ namespace D365.OnPrem.McpServer.Ui
         private JObject DeleteProfile(string name)
         {
             var wasActive = false;
+            var existing = _store.Current.Find(name);
+            if (existing != null)
+                foreach (var t in existing.TestUsers) CredentialStore.Delete(existing.TestCredentialTarget(t.Key));
             _store.Update(s =>
             {
                 var p = s.Find(name) ?? throw new ArgumentException($"Profile '{name}' not found.");
@@ -286,6 +304,45 @@ namespace D365.OnPrem.McpServer.Ui
             });
             CredentialStore.Delete(CredentialStore.TargetFor(name));
             if (wasActive) _conn.Reset(CrmSettings.Resolve(_store));
+            return new JObject { ["ok"] = true };
+        }
+
+        private JObject SaveTestUser(JObject body)
+        {
+            var profileName = Str(body, "profile");
+            var password = (string)body["password"]; // not trimmed: spaces can be part of it
+            var user = new TestUser { Key = Str(body, "key"), Domain = Str(body, "domain", required: false), Username = Str(body, "username") };
+            Profile profile = null;
+            _store.Update(s =>
+            {
+                profile = s.Find(profileName) ?? throw new ArgumentException($"Profile '{profileName}' not found.");
+                var list = new System.Collections.Generic.List<TestUser>(profile.TestUsers);
+                var idx = list.FindIndex(t => string.Equals(t.Key, user.Key, StringComparison.OrdinalIgnoreCase));
+                if (idx < 0 && string.IsNullOrEmpty(password)) throw new ArgumentException("Enter the test user's password.");
+                if (idx >= 0) list[idx] = user; else list.Add(user);
+                var before = profile.TestUsers;
+                profile.TestUsers = list;
+                // The store validates after this returns; put the old list back if this entry would fail.
+                if (!string.IsNullOrWhiteSpace(profile.Username) && TestUser.Bare(user.Username) == TestUser.Bare(profile.Username)
+                    || !System.Text.RegularExpressions.Regex.IsMatch(user.Key, "^[A-Za-z0-9_-]{1,32}$") || string.Equals(user.Key, "admin", StringComparison.OrdinalIgnoreCase))
+                {
+                    profile.TestUsers = before;
+                    throw new ArgumentException("Use a short name of letters, digits, '-' or '_' (not 'admin'), and an account other than the profile's own.");
+                }
+            });
+            if (!string.IsNullOrEmpty(password)) CredentialStore.Save(profile.TestCredentialTarget(user.Key), user.Account, password);
+            return new JObject { ["ok"] = true };
+        }
+
+        private JObject DeleteTestUser(string profileName, string key)
+        {
+            Profile profile = null;
+            _store.Update(s =>
+            {
+                profile = s.Find(profileName) ?? throw new ArgumentException($"Profile '{profileName}' not found.");
+                profile.TestUsers.RemoveAll(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase));
+            });
+            CredentialStore.Delete(profile.TestCredentialTarget(key));
             return new JObject { ["ok"] = true };
         }
 

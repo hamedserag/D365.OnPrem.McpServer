@@ -53,7 +53,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers["Host"].startswith("org."):
             return self.reply(302, headers={"Location": "/main.aspx", "Set-Cookie": "session=good; path=/; secure"})
         logins.append(fields)
-        if fields.get("Password") != PASSWORD or fields.get("UserName") != "DOM\\user":
+        if (fields.get("UserName"), fields.get("Password")) not in (("DOM\\user", PASSWORD), ("DOM\\agent", "agent-pass 1")):
             return self.reply(200, '<span id="errorText">Incorrect user ID or password.</span><form><input name="UserName"/><input type="password"/></form>')
         self.reply(302, headers={"Location": "/adfs/ls/?wa=wsignin1.0", "Set-Cookie": "token=good; path=/; secure"})
 
@@ -74,6 +74,7 @@ def call(arguments, extra=None):
                D365_URL="https://org.fake.test:%d" % PORT, D365_AUTH_TYPE="IFD", D365_USERNAME="DOM\\user",
                D365_PASSWORD=PASSWORD, D365_IGNORE_SSL_ERRORS="true", NO_PROXY="*")
     env.pop("D365_TOOLS", None)
+    env.pop("D365_PROFILE", None)
     env.pop("D365_READ_ONLY", None)
     env.update(extra or {})
     p = subprocess.Popen([EXE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, env=env, text=True, encoding="utf-8")
@@ -138,5 +139,28 @@ error, text = call({"name": "smoke", "timeoutSeconds": 10}, {"D365_PASSWORD": "w
 check("wrong password tried once", "Incorrect user ID" in text and len(logins) == 1, text + " logins=%d" % len(logins))
 error, text = call({"name": "smoke"}, {"D365_READ_ONLY": "true"})
 check("read-only refuses", error and "read-only" in text, text)
+# test users: a profile in settings.json, passwords in Windows Credential Manager
+json.dump({"ActiveProfile": "ci", "Profiles": [{"Name": "ci", "Url": "https://org.fake.test:%d" % PORT, "AuthType": "IFD", "Username": "DOM\\user",
+           "ReadOnly": False, "IgnoreSslErrors": True, "TestUsers": [{"Key": "agent", "Domain": "DOM", "Username": "agent"}]}]},
+          open(os.path.join(work, "settings.json"), "w"))
+targets = {"D365McpServer:ci": ("DOM\\user", PASSWORD), "D365McpServer:ci:test:agent": ("DOM\\agent", "agent-pass 1")}
+for target, (user, secret) in targets.items():
+    subprocess.check_call(["cmdkey", "/generic:" + target, "/user:" + user, "/pass:" + secret], stdout=subprocess.DEVNULL)
+try:
+    del logins[:]
+    error, text = call({"record": True, "test": {"steps": [
+        {"as": {"user": "agent"}}, {"open": {"entity": "account"}}, {"save": {}},
+        {"as": {"user": "admin"}}, {"open": {"entity": "account", "id": "$saved"}},
+        {"as": {"user": "agent"}}, {"expectValue": {"field": "name", "equals": None}}]}})
+    result = json.loads(text)
+    check("two users in one test", not error and result["Passed"], text)
+    check("each user signs in once, in turn", [l["UserName"] for l in logins] == ["DOM\\agent", "DOM\\user"], str(logins))
+    check("report names the user", "[agent] 2. open" in open(result["Report"], encoding="utf-8").read(), text)
+    check("test passwords not in result", "agent-pass" not in text, "leaked")
+    error, text = call({"test": {"steps": [{"as": {"user": "nobody"}}]}})
+    check("unknown test user is refused", error and "not a test user" in text, text)
+finally:
+    for target in targets:
+        subprocess.call(["cmdkey", "/delete:" + target], stdout=subprocess.DEVNULL)
 shutil.rmtree(work, ignore_errors=True)
 print("UI smoke PASS")

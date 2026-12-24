@@ -45,9 +45,26 @@ namespace D365.OnPrem.McpServer.Config
         /// <summary>auto: back up before updates/deletes; ask: require a decision per change; off: no backups.</summary>
         public string BackupMode { get; set; } = "auto";
         public string Notes { get; set; }
+        /// <summary>Accounts UI tests can sign in as, and whose security roles may be changed. Passwords are in Credential Manager.</summary>
+        public List<TestUser> TestUsers { get; set; } = new List<TestUser>();
+
+        public string TestCredentialTarget(string key) => CredentialTarget + ":test:" + key.ToLowerInvariant();
 
         [JsonIgnore] public bool EffectiveReadOnly => Production || ReadOnly;
         [JsonIgnore] public string CredentialTarget => CredentialStore.TargetFor(Name);
+    }
+
+    public sealed class TestUser
+    {
+        /// <summary>Short name used by the tools, such as "agent".</summary>
+        public string Key { get; set; }
+        public string Domain { get; set; }
+        public string Username { get; set; }
+
+        [JsonIgnore] public string Account => string.IsNullOrWhiteSpace(Domain) || Username.Contains("\\") || Username.Contains("@") ? Username : Domain.Trim() + "\\" + Username;
+
+        /// <summary>The user name without its domain, to compare two spellings of one account.</summary>
+        public static string Bare(string account) => (account ?? string.Empty).Split('\\').Last().Split('@')[0].Trim().ToLowerInvariant();
     }
 
     public sealed class BackupSettings
@@ -138,6 +155,17 @@ namespace D365.OnPrem.McpServer.Config
                 var mode = (p.BackupMode ?? "auto").Trim().ToLowerInvariant();
                 if (mode != "auto" && mode != "ask" && mode != "off") throw new ArgumentException("BackupMode must be auto, ask or off.");
                 p.BackupMode = mode;
+                p.TestUsers = p.TestUsers ?? new List<TestUser>();
+                foreach (var t in p.TestUsers)
+                {
+                    if (t.Key == null || !System.Text.RegularExpressions.Regex.IsMatch(t.Key, "^[A-Za-z0-9_-]{1,32}$") || string.Equals(t.Key, "admin", StringComparison.OrdinalIgnoreCase))
+                        throw new ArgumentException("A test user's short name may use letters, digits, '-' and '_' (32 at most), and cannot be 'admin'.");
+                    if (string.IsNullOrWhiteSpace(t.Username)) throw new ArgumentException($"Test user '{t.Key}' needs a user name.");
+                    if (!string.IsNullOrWhiteSpace(p.Username) && TestUser.Bare(t.Username) == TestUser.Bare(p.Username))
+                        throw new ArgumentException("A test user cannot be the profile's own account.");
+                }
+                if (p.TestUsers.GroupBy(t => t.Key, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+                    throw new ArgumentException($"Profile '{p.Name}' has two test users with the same short name.");
             }
             var dupes = s.Profiles.GroupBy(p => p.Name.Trim(), StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
             if (dupes.Count > 0) throw new ArgumentException("Duplicate profile names: " + string.Join(", ", dupes));

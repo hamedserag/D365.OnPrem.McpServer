@@ -29,16 +29,17 @@ namespace D365.OnPrem.McpServer.Tools
             "{\"expectVisible\":{\"field\" or \"section\":\"tab.section\" or \"tab\",\"visible\":true}} | {\"expectRequired\":{\"field\",\"level\":\"required|recommended|none\"}} | " +
             "{\"expectDisabled\":{\"field\",\"disabled\":true}} | {\"expectNotification\":{\"contains\":\"text\",\"present\":true}} | " +
             "{\"click\":{\"text\":\"button label\"} or {\"selector\":\"css\"}} | {\"save\":{}} | {\"expectText\":{\"contains\":\"text\"}} | {\"wait\":{\"seconds\":2}}. " +
+            "{\"as\":{\"user\":\"agent\"}} switches to a test user of the profile (\"admin\" is the profile's own account), each in its own browser session. " +
+            "{\"open\":{\"entity\":\"incident\",\"id\":\"$saved\"}} opens the last saved record, so another user can take it over. " +
             "Expectations are retried for a few seconds, so form scripts have time to run.";
 
         private static readonly string[] Actions =
         {
-            "open", "set", "expectValue", "expectVisible", "expectRequired", "expectDisabled", "expectNotification", "click", "save", "expectText", "wait"
+            "as", "open", "set", "expectValue", "expectVisible", "expectRequired", "expectDisabled", "expectNotification", "click", "save", "expectText", "wait"
         };
 
         private static readonly object SignInSync = new object();
-        private static string _rejected;
-        private static DateTime _rejectedUntil;
+        private static readonly Dictionary<string, (string Reason, DateTime Until)> Rejected = new Dictionary<string, (string, DateTime)>(StringComparer.OrdinalIgnoreCase);
 
         private readonly SettingsStore _store;
 
@@ -87,11 +88,40 @@ namespace D365.OnPrem.McpServer.Tools
             }
 
             var settings = Conn.Settings;
-            var result = Execute(settings, (string)definition["appId"], steps, show, Math.Max(5, Math.Min(120, timeoutSeconds)) * 1000,
+            var users = TestUsers(settings, steps);
+            var result = Execute(settings, users, (string)definition["appId"], steps, show, Math.Max(5, Math.Min(120, timeoutSeconds)) * 1000,
                 record ? new UiRunReport(Conn.OutputDirectory, name ?? "UI test") : null).GetAwaiter().GetResult();
             Conn.Activity?.Write(settings.ProfileName, "UI test", name ?? "(unsaved)", (bool)result["Passed"], (string)result["Error"], null);
             return result;
         });
+
+        /// <summary>Sign-in settings of each test user the steps name; fails before the browser starts if one is missing.</summary>
+        private Dictionary<string, CrmSettings> TestUsers(CrmSettings settings, List<(string Action, JObject Args)> steps)
+        {
+            var users = new Dictionary<string, CrmSettings>(StringComparer.OrdinalIgnoreCase) { ["admin"] = settings };
+            foreach (var step in steps.Where(s => s.Action == "as"))
+            {
+                var key = Required(step.Args, "user").Trim();
+                if (users.ContainsKey(key)) continue;
+                var profile = _store.Current.Find(settings.ProfileName);
+                var test = profile?.TestUsers.FirstOrDefault(t => string.Equals(t.Key, key, StringComparison.OrdinalIgnoreCase))
+                           ?? throw new ArgumentException($"'{key}' is not a test user of the active profile. Add it in the manager page under 'Test users'.");
+                var password = CredentialStore.Read(profile.TestCredentialTarget(test.Key));
+                if (string.IsNullOrEmpty(password)) throw new ArgumentException($"Test user '{key}' has no saved password.");
+                users[key] = new CrmSettings
+                {
+                    ProfileName = settings.ProfileName, Url = settings.Url, AuthType = settings.AuthType, IgnoreSslErrors = settings.IgnoreSslErrors,
+                    Domain = test.Domain, Username = test.Username, Password = password
+                };
+            }
+            return users;
+        }
+
+        private sealed class Session
+        {
+            public IPage Page;
+            public bool SignedIn;
+        }
 
         // ---------- definition ----------
 
@@ -121,7 +151,7 @@ namespace D365.OnPrem.McpServer.Tools
 
         // ---------- run ----------
 
-        private async Task<JObject> Execute(CrmSettings settings, string appId, List<(string Action, JObject Args)> steps, bool show, int timeout, UiRunReport report)
+        private async Task<JObject> Execute(CrmSettings settings, Dictionary<string, CrmSettings> users, string appId, List<(string Action, JObject Args)> steps, bool show, int timeout, UiRunReport report)
         {
             if (!Uri.TryCreate(settings.Url?.Trim(), UriKind.Absolute, out var url)) throw new InvalidOperationException("UI tests need a profile with an organization URL.");
             var organization = new Uri(url.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/");
@@ -130,6 +160,12 @@ namespace D365.OnPrem.McpServer.Tools
             var results = new JArray();
             var pageErrors = new List<string>();
             string error = null, screenshot = null, recordId = null;
+            string Clean(string text)
+            {
+                foreach (var u in users.Values)
+                    if (!string.IsNullOrEmpty(u.Password)) text = text.Replace(u.Password, "********");
+                return text;
+            }
 
             Trace("starting Playwright (console input code page " + Console.InputEncoding.CodePage + ")");
             // .NET Framework prefixes a redirected child's input with the console encoding's byte order mark,
@@ -143,27 +179,115 @@ namespace D365.OnPrem.McpServer.Tools
             await using (var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Channel = "msedge", Headless = !show }))
             {
                 Trace("Edge " + browser.Version + " started");
-                var options = new BrowserNewContextOptions
+                var sessions = new Dictionary<string, Session>(StringComparer.OrdinalIgnoreCase);
+                var who = "admin";
+                IPage page = null;
+                var current = "sign-in";
+                var caption = "Sign-in";
+                var signingIn = false;
+                try
                 {
-                    IgnoreHTTPSErrors = settings.IgnoreSslErrors,
-                    ViewportSize = new ViewportSize { Width = 1600, Height = 900 }
-                };
-                if (!claims && !string.IsNullOrEmpty(settings.Username))
-                    options.HttpCredentials = new HttpCredentials
+                    // Each user has a separate browser context, so their sign-ins do not mix.
+                    async Task<IPage> As(string key)
                     {
-                        Username = string.IsNullOrWhiteSpace(settings.Domain) || settings.Username.Contains("\\") ? settings.Username : settings.Domain + "\\" + settings.Username,
-                        Password = settings.Password,
-                        Origin = organization.GetLeftPart(UriPartial.Authority)
-                    };
+                        if (!sessions.TryGetValue(key, out var session))
+                        {
+                            sessions[key] = session = new Session();
+                            var user = users[key];
+                            signingIn = true;
+                            session.Page = page = await NewPage(browser, user, organization, claims, timeout, pageErrors, key == "admin" ? null : key, out var signInHost);
+                            await page.GotoAsync(Address(organization, appId, null));
+                            Trace("at " + new Uri(page.Url).Host);
+                            if (claims) await SignIn(page, user, organization, signInHost, timeout);
+                            session.SignedIn = true;
+                            signingIn = false;
+                        }
+                        return session.Page;
+                    }
+
+                    for (var i = 0; i < steps.Count; i++)
+                    {
+                        var (action, args) = steps[i];
+                        current = $"step {i + 1} ({action})";
+                        if (action == "as") who = Required(args, "user").Trim();
+                        caption = (users.Count > 1 ? $"[{who}] " : "") + $"{i + 1}. {action} {args.ToString(Newtonsoft.Json.Formatting.None)}";
+                        Trace(current);
+                        page = await As(who);
+                        if (action != "as")
+                        {
+                            if (action == "open" && (string)args["id"] == "$saved")
+                            {
+                                if (recordId == null) throw new InvalidOperationException("No record has been saved yet in this test.");
+                                args = new JObject(args.Properties()) { ["id"] = recordId };
+                            }
+                            var note = await Step(page, organization, appId, action, args, timeout);
+                            if (action == "save") recordId = note;
+                        }
+                        results.Add(new JObject { ["Step"] = i + 1, ["Action"] = action, ["Passed"] = true });
+                        if (report != null) await report.Capture(page, caption, (string)args["field"], null);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Playwright's call log can repeat typed values, so keep the first lines and remove passwords.
+                    var message = string.Join(" ", ex.Message.Split('\n').Take(3)).Trim();
+                    error = Clean($"Failed at {current}{(who == "admin" ? "" : " as " + who)}{(signingIn ? " while signing in" : "")}: {message}");
+                    Trace(error);
+                    if (page != null)
+                    {
+                        try
+                        {
+                            screenshot = Path.Combine(Conn.OutputDirectory, $"ui-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N").Substring(0, 4)}.png");
+                            await page.ScreenshotAsync(new PageScreenshotOptions { Path = screenshot });
+                        }
+                        catch { screenshot = null; }
+                        // No picture of a failed sign-in in the report: the page can show the user name.
+                        if (report != null && !signingIn) await report.Capture(page, caption, null, error);
+                    }
+                }
+            }
+
+            var result = new JObject { ["Passed"] = error == null, ["StepsRun"] = results.Count, ["StepsTotal"] = steps.Count };
+            if (recordId != null) result["SavedRecordId"] = recordId;
+            if (report != null) result["Report"] = report.Write(error);
+            if (error != null)
+            {
+                result["Error"] = error;
+                result["Screenshot"] = screenshot;
+                result["Steps"] = results;
+            }
+            if (pageErrors.Count > 0) result["PageErrors"] = new JArray(pageErrors.Select(Clean));
+            return result;
+        }
+
+        private static Task<IPage> NewPage(IBrowser browser, CrmSettings settings, Uri organization, bool claims, int timeout, List<string> pageErrors, string label, out Func<string> signInHostOf)
+        {
+            var options = new BrowserNewContextOptions
+            {
+                IgnoreHTTPSErrors = settings.IgnoreSslErrors,
+                ViewportSize = new ViewportSize { Width = 1600, Height = 900 }
+            };
+            if (!claims && !string.IsNullOrEmpty(settings.Username))
+                options.HttpCredentials = new HttpCredentials
+                {
+                    Username = string.IsNullOrWhiteSpace(settings.Domain) || settings.Username.Contains("\\") ? settings.Username : settings.Domain + "\\" + settings.Username,
+                    Password = settings.Password,
+                    Origin = organization.GetLeftPart(UriPartial.Authority)
+                };
+
+            // The sign-in server is the one the organization itself redirects to; the password is typed nowhere else.
+            string signInHost = null;
+            signInHostOf = () => signInHost;
+
+            async Task<IPage> Open()
+            {
                 var context = await browser.NewContextAsync(options);
                 context.SetDefaultTimeout(timeout);
                 var page = await context.NewPageAsync();
-                page.PageError += (s, message) => Note(pageErrors, message);
-                page.Console += (s, message) => { if (message.Type == "error") Note(pageErrors, message.Text); };
-                page.Dialog += async (s, dialog) => { Note(pageErrors, "Dialog dismissed: " + dialog.Message); await dialog.DismissAsync(); };
-
-                // The sign-in server is the one the organization itself redirects to; the password is typed nowhere else.
-                string signInHost = null;
+                var prefix = label == null ? "" : "[" + label + "] ";
+                page.PageError += (s, message) => Note(pageErrors, prefix + message);
+                page.Console += (s, message) => { if (message.Type == "error") Note(pageErrors, prefix + message.Text); };
+                page.Dialog += async (s, dialog) => { Note(pageErrors, prefix + "Dialog dismissed: " + dialog.Message); await dialog.DismissAsync(); };
                 page.Request += (s, request) =>
                 {
                     if (signInHost != null || !request.IsNavigationRequest || request.RedirectedFrom == null) return;
@@ -172,55 +296,9 @@ namespace D365.OnPrem.McpServer.Tools
                     var from = new Uri(request.RedirectedFrom.Url);
                     if (string.Equals(from.Host, organization.Host, StringComparison.OrdinalIgnoreCase)) signInHost = to.Host;
                 };
-
-                var current = "sign-in";
-                var caption = "Sign-in";
-                try
-                {
-                    await page.GotoAsync(Address(organization, appId, null));
-                    Trace("at " + new Uri(page.Url).Host);
-                    if (claims) await SignIn(page, settings, organization, () => signInHost, timeout);
-
-                    for (var i = 0; i < steps.Count; i++)
-                    {
-                        var (action, args) = steps[i];
-                        current = $"step {i + 1} ({action})";
-                        caption = $"{i + 1}. {action} {args.ToString(Newtonsoft.Json.Formatting.None)}";
-                        Trace(current);
-                        var note = await Step(page, organization, appId, action, args, timeout);
-                        if (action == "save") recordId = note;
-                        results.Add(new JObject { ["Step"] = i + 1, ["Action"] = action, ["Passed"] = true });
-                        if (report != null) await report.Capture(page, caption, (string)args["field"], null);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // Playwright's call log can repeat typed values, so keep the first lines and remove the password.
-                    var message = string.Join(" ", ex.Message.Split('\n').Take(3)).Trim();
-                    error = Conn.Scrub($"Failed at {current}: {message}");
-                    Trace(error);
-                    try
-                    {
-                        screenshot = Path.Combine(Conn.OutputDirectory, $"ui-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N").Substring(0, 4)}.png");
-                        await page.ScreenshotAsync(new PageScreenshotOptions { Path = screenshot });
-                    }
-                    catch { screenshot = null; }
-                    // No picture of a failed sign-in: the page can show the user name.
-                    if (report != null && current != "sign-in") await report.Capture(page, caption, null, error);
-                }
+                return page;
             }
-
-            var result = new JObject { ["Passed"] = error == null, ["StepsRun"] = results.Count, ["StepsTotal"] = steps.Count };
-            if (recordId != null) result["SavedRecordId"] = recordId;
-            if (report != null) result["Report"] = report.Write(Conn.Scrub(error));
-            if (error != null)
-            {
-                result["Error"] = error;
-                result["Screenshot"] = screenshot;
-                result["Steps"] = results;
-            }
-            if (pageErrors.Count > 0) result["PageErrors"] = new JArray(pageErrors.Select(e => Conn.Scrub(e)));
-            return result;
+            return Open();
         }
 
         private static void Trace(string message) => Console.Error.WriteLine("ui-test: " + message);
@@ -250,9 +328,10 @@ namespace D365.OnPrem.McpServer.Tools
 
         private static async Task SignIn(IPage page, CrmSettings settings, Uri organization, Func<string> signInHost, int timeout)
         {
+            var account = organization.Host + "|" + settings.Username;
             lock (SignInSync)
-                if (_rejected != null && DateTime.UtcNow < _rejectedUntil)
-                    throw new InvalidOperationException(_rejected + " Not trying again for a few minutes, so the account is not locked out.");
+                if (Rejected.TryGetValue(account, out var earlier) && DateTime.UtcNow < earlier.Until)
+                    throw new InvalidOperationException(earlier.Reason + " Not trying again for a few minutes, so the account is not locked out.");
 
             var password = page.Locator("input[type=password]").First;
             var sent = false;
@@ -280,8 +359,9 @@ namespace D365.OnPrem.McpServer.Tools
                     var reason = (await page.Locator("#errorText").First.InnerTextAsync()).Trim();
                     if (reason.Length > 0)
                     {
-                        lock (SignInSync) { _rejected = "ADFS did not accept the sign-in: " + reason; _rejectedUntil = DateTime.UtcNow.AddMinutes(5); }
-                        throw new InvalidOperationException(_rejected);
+                        var refused = "ADFS did not accept the sign-in: " + reason;
+                        lock (SignInSync) Rejected[account] = (refused, DateTime.UtcNow.AddMinutes(5));
+                        throw new InvalidOperationException(refused);
                     }
                 }
                 if (!asking && string.Equals(at.Host, organization.Host, StringComparison.OrdinalIgnoreCase))

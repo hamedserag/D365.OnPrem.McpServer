@@ -30,6 +30,7 @@ Workflow tips:
 - Custom APIs: list_custom_apis, get_custom_api, create_custom_api, update_custom_api, delete_custom_api.
 - odata_request calls the Web API directly (GET always; other methods on writable profiles). Prefer query_records and the record tools for ordinary data work.
 - UI behaviour (form scripts, buttons) is tested with run_ui_test; save tests worth repeating and rerun them by name. When the user wants to verify a run, pass record=true and give them the Report path. Needs a writable profile.
+- To test a process between people, use the profile's test users: list_test_users, set_test_user_roles, then run_ui_test with {""as"":{""user"":""agent""}} steps. Offer restore_test_user_roles afterwards.
 - Metadata changes are not visible in the UI until published: use publish_customizations (preferred, per entity) or publish_all_customizations.
 - Always pass solutionUniqueName (or rely on the configured default solution) so new components land in the right unmanaged solution.
 - Schema names must include the publisher prefix (see list_publishers).

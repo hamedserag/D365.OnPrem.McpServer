@@ -90,6 +90,19 @@ td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}tr:la
         <div class="row" style="margin-top:16px"><button class="b p" type="submit">Save</button><button class="b" type="button" id="edTest">Test connection</button><button class="b" type="button" id="edCancel">Cancel</button><span class="sub" id="edMsg"></span></div>
       </form>
     </div>
+    <div class="card hidden" id="users" style="margin-top:16px">
+      <form id="uf" autocomplete="off"><h3 id="usTitle">Test users</h3>
+        <div class="sub">Accounts the UI tests sign in as, such as an agent and a supervisor. Claude may change their security roles. Each must already be a CRM user.</div>
+        <table style="margin:10px 0"><tbody id="usList"></tbody></table>
+        <div class="f">
+          <label>Short name<input name="key" required placeholder="agent"></label>
+          <label>Domain<input name="domain" placeholder="CONTOSO"></label>
+          <label>Username<input name="username" required placeholder="test.agent"></label>
+          <label>Password<input name="password" type="password" placeholder="Required for a new user" autocomplete="new-password"></label>
+        </div>
+        <div class="row" style="margin-top:14px"><button class="b p" type="submit">Add or update</button><button class="b" type="button" id="usClose">Close</button><span class="sub" id="usMsg"></span></div>
+      </form>
+    </div>
     <div class="grid" id="profiles"></div>
   </section>
 
@@ -155,12 +168,25 @@ function render(){
         !active&&el("button",{class:"b s p",onclick:()=>activate(p.Name)},"Make active"),
         el("button",{class:"b s",onclick:e=>test(p.Name,e.target)},"Test"),
         el("button",{class:"b s",onclick:()=>edit(p)},"Edit"),
+        el("button",{class:"b s",onclick:()=>showUsers(p.Name)},"Test users ("+(p.TestUsers||[]).length+")"),
         el("button",{class:"b s d",onclick:()=>del(p.Name)},"Delete"))));
   }
 }
 async function activate(name){try{await api("POST","/api/active",{name});toast("Claude now works against "+name+".");load()}catch(e){toast(e.message,"err")}}
 async function del(name){if(!confirm("Delete profile "+name+" and its saved password?"))return;try{await api("DELETE","/api/profiles",{name});toast("Deleted "+name);load()}catch(e){toast(e.message,"err")}}
 async function test(name,btn,profile,password){const t=btn.textContent;btn.disabled=true;btn.textContent="Testing…";try{const r=await api("POST","/api/profiles/test",profile?{profile,password}:{name});toast("Connected to "+r.organization+" ("+r.version+") as "+r.user+" in "+(r.milliseconds/1000).toFixed(1)+"s.")}catch(e){toast("Test failed: "+e.message,"err")}finally{btn.disabled=false;btn.textContent=t}}
+
+let usersOf=null;
+function showUsers(name){usersOf=name;$("#uf").reset();$("#usMsg").textContent="";$("#users").classList.remove("hidden");renderUsers();$("#uf").key.focus()}
+function renderUsers(){const p=state.profiles.find(x=>x.Name===usersOf);if(!p){$("#users").classList.add("hidden");return}
+  $("#usTitle").textContent="Test users of "+p.Name;const tb=$("#usList");tb.replaceChildren();
+  if(!(p.TestUsers||[]).length)tb.append(el("tr",{},el("td",{class:"sub"},"None yet.")));
+  for(const u of p.TestUsers||[])tb.append(el("tr",{},el("td",{},u.Key),el("td",{class:"mono"},(u.Domain?u.Domain+"\\":"")+u.Username),el("td",{},u.HasPassword?"password saved":"no password"),
+    el("td",{style:"text-align:right"},el("button",{class:"b s",type:"button",onclick:()=>{const f=$("#uf");f.key.value=u.Key;f.domain.value=u.Domain||"";f.username.value=u.Username;f.password.focus()}},"Edit")," ",
+      el("button",{class:"b s d",type:"button",onclick:()=>delUser(u.Key)},"Delete"))))}
+async function delUser(key){if(!confirm("Delete test user "+key+" and its saved password?"))return;try{await api("DELETE","/api/test-users",{profile:usersOf,key});await load();renderUsers()}catch(e){toast(e.message,"err")}}
+$("#usClose").onclick=()=>{$("#uf").reset();$("#users").classList.add("hidden");usersOf=null};
+$("#uf").onsubmit=async e=>{e.preventDefault();const f=e.target;try{await api("PUT","/api/test-users",{profile:usersOf,key:f.key.value,domain:f.domain.value,username:f.username.value,password:f.password.value||null});f.reset();$("#usMsg").textContent="Saved.";await load();renderUsers()}catch(err){$("#usMsg").textContent=err.message}};
 
 const form=$("#pf");
 function syncAcct(){const w=form.UseWindowsLogin.checked;$("#acct").classList.toggle("hidden",w)}
