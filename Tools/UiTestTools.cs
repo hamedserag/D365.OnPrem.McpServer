@@ -1,0 +1,456 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using D365.OnPrem.McpServer.Config;
+using D365.OnPrem.McpServer.Crm;
+using D365.OnPrem.McpServer.Json;
+using Microsoft.Playwright;
+using ModelContextProtocol.Server;
+using Newtonsoft.Json.Linq;
+
+namespace D365.OnPrem.McpServer.Tools
+{
+    /// <summary>
+    /// Scripted UI tests of CRM forms in the installed Microsoft Edge, returning a short pass/fail result.
+    /// Clicks and saves change data through the UI, outside the backup layer, so the profile must be writable.
+    /// </summary>
+    [McpServerToolType]
+    public sealed class UiTestTools : CrmToolBase
+    {
+        private const string StepHelp =
+            "A test is {\"appId\":\"optional model-driven app id\",\"steps\":[...]}. Each step is one object with one key: " +
+            "{\"open\":{\"entity\":\"account\",\"id\":\"optional record id\",\"formId\":\"optional\"}} | {\"set\":{\"field\":\"name\",\"value\":\"x\"}} " +
+            "(option sets take the number, lookups {\"id\",\"entityType\",\"name\"}, dates an ISO string) | {\"expectValue\":{\"field\",\"equals\"}} | " +
+            "{\"expectVisible\":{\"field\" or \"section\":\"tab.section\" or \"tab\",\"visible\":true}} | {\"expectRequired\":{\"field\",\"level\":\"required|recommended|none\"}} | " +
+            "{\"expectDisabled\":{\"field\",\"disabled\":true}} | {\"expectNotification\":{\"contains\":\"text\",\"present\":true}} | " +
+            "{\"click\":{\"text\":\"button label\"} or {\"selector\":\"css\"}} | {\"save\":{}} | {\"expectText\":{\"contains\":\"text\"}} | {\"wait\":{\"seconds\":2}}. " +
+            "Expectations are retried for a few seconds, so form scripts have time to run.";
+
+        private static readonly string[] Actions =
+        {
+            "open", "set", "expectValue", "expectVisible", "expectRequired", "expectDisabled", "expectNotification", "click", "save", "expectText", "wait"
+        };
+
+        private static readonly object SignInSync = new object();
+        private static string _rejected;
+        private static DateTime _rejectedUntil;
+
+        private readonly SettingsStore _store;
+
+        public UiTestTools(CrmConnection conn, SdkJson json, SettingsStore store) : base(conn, json) { _store = store; }
+
+        private string Folder => Path.Combine(_store.Directory, "ui-tests");
+
+        [McpServerTool(Name = "list_ui_tests", ReadOnly = true, Idempotent = true)]
+        [Description("List saved UI tests, or show one test's steps.")]
+        public string ListUiTests([Description("Test name, to show its steps.")] string name = null) => Run(() =>
+        {
+            if (!string.IsNullOrWhiteSpace(name)) return JObject.Parse(File.ReadAllText(TestFile(name, mustExist: true)));
+            var files = Directory.Exists(Folder) ? Directory.GetFiles(Folder, "*.json") : new string[0];
+            return new JArray(files.OrderBy(f => f).Select(f => new JObject
+            {
+                ["Name"] = Path.GetFileNameWithoutExtension(f),
+                ["Changed"] = File.GetLastWriteTime(f).ToString("s")
+            }));
+        });
+
+        [McpServerTool(Name = "run_ui_test", Destructive = true)]
+        [Description("Run a UI test of CRM forms in Microsoft Edge on this computer, signed in with the active profile, and return pass/fail per step. " +
+                     "A screenshot path and page errors are returned on failure. Pass 'test' to run new steps (with 'name' and save=true to keep them), " +
+                     "or only 'name' to rerun a saved test. Needs a writable profile; records changed through the UI are not backed up.")]
+        public string RunUiTest(
+            [Description("Name of a saved test, or the name to save this one under.")] string name = null,
+            [Description(StepHelp)] JsonElement? test = null,
+            [Description("Save 'test' under 'name'.")] bool save = false,
+            [Description("Show the browser window while the test runs.")] bool show = false,
+            [Description("Seconds to wait for each page or expectation (default 30).")] int timeoutSeconds = 30) => Write("run_ui_test", () =>
+        {
+            var definition = JsonArg.ToObject(test, "test");
+            if (definition == null)
+            {
+                if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Pass 'name' of a saved test, or 'test'.");
+                definition = JObject.Parse(File.ReadAllText(TestFile(name, mustExist: true)));
+            }
+            var steps = Validate(definition);
+            if (save)
+            {
+                if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("'name' is required to save a test.");
+                var file = TestFile(name, mustExist: false);
+                Directory.CreateDirectory(Folder);
+                File.WriteAllText(file, definition.ToString());
+            }
+
+            var settings = Conn.Settings;
+            var result = Execute(settings, (string)definition["appId"], steps, show, Math.Max(5, Math.Min(120, timeoutSeconds)) * 1000).GetAwaiter().GetResult();
+            Conn.Activity?.Write(settings.ProfileName, "UI test", name ?? "(unsaved)", (bool)result["Passed"], (string)result["Error"], null);
+            return result;
+        });
+
+        // ---------- definition ----------
+
+        private string TestFile(string name, bool mustExist)
+        {
+            var clean = name.Trim();
+            if (!Regex.IsMatch(clean, @"^[A-Za-z0-9 _.\-]{1,80}$") || clean.StartsWith("."))
+                throw new ArgumentException("A test name may use letters, digits, spaces, '.', '-' and '_' (80 at most).");
+            var file = Path.Combine(Folder, clean + ".json");
+            if (mustExist && !File.Exists(file)) throw new ArgumentException($"There is no saved UI test '{clean}'.");
+            return file;
+        }
+
+        private static List<(string Action, JObject Args)> Validate(JObject definition)
+        {
+            if (!(definition["steps"] is JArray array) || array.Count == 0) throw new ArgumentException("A test needs a 'steps' array.");
+            var steps = new List<(string, JObject)>();
+            foreach (var item in array)
+            {
+                var property = (item as JObject)?.Properties().SingleOrDefaultSafe();
+                if (property == null || !Actions.Contains(property.Name) || !(property.Value is JObject args))
+                    throw new ArgumentException($"Step {steps.Count + 1} must be one of: {string.Join(", ", Actions)}, each with an object value.");
+                steps.Add((property.Name, args));
+            }
+            return steps;
+        }
+
+        // ---------- run ----------
+
+        private async Task<JObject> Execute(CrmSettings settings, string appId, List<(string Action, JObject Args)> steps, bool show, int timeout)
+        {
+            if (!Uri.TryCreate(settings.Url?.Trim(), UriKind.Absolute, out var url)) throw new InvalidOperationException("UI tests need a profile with an organization URL.");
+            var organization = new Uri(url.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/");
+            var claims = !string.Equals(string.IsNullOrWhiteSpace(settings.AuthType) ? "AD" : settings.AuthType.Trim(), "AD", StringComparison.OrdinalIgnoreCase);
+
+            var results = new JArray();
+            var pageErrors = new List<string>();
+            string error = null, screenshot = null, recordId = null;
+
+            using (var playwright = await Playwright.CreateAsync())
+            await using (var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Channel = "msedge", Headless = !show }))
+            {
+                var options = new BrowserNewContextOptions
+                {
+                    IgnoreHTTPSErrors = settings.IgnoreSslErrors,
+                    ViewportSize = new ViewportSize { Width = 1600, Height = 900 }
+                };
+                if (!claims && !string.IsNullOrEmpty(settings.Username))
+                    options.HttpCredentials = new HttpCredentials
+                    {
+                        Username = string.IsNullOrWhiteSpace(settings.Domain) || settings.Username.Contains("\\") ? settings.Username : settings.Domain + "\\" + settings.Username,
+                        Password = settings.Password,
+                        Origin = organization.GetLeftPart(UriPartial.Authority)
+                    };
+                var context = await browser.NewContextAsync(options);
+                context.SetDefaultTimeout(timeout);
+                var page = await context.NewPageAsync();
+                page.PageError += (s, message) => Note(pageErrors, message);
+                page.Console += (s, message) => { if (message.Type == "error") Note(pageErrors, message.Text); };
+                page.Dialog += async (s, dialog) => { Note(pageErrors, "Dialog dismissed: " + dialog.Message); await dialog.DismissAsync(); };
+
+                // The sign-in server is the one the organization itself redirects to; the password is typed nowhere else.
+                string signInHost = null;
+                page.Request += (s, request) =>
+                {
+                    if (signInHost != null || !request.IsNavigationRequest || request.RedirectedFrom == null) return;
+                    if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var to) || to.Scheme != Uri.UriSchemeHttps) return;
+                    if (!to.Query.Contains("wa=wsignin1.0")) return;
+                    var from = new Uri(request.RedirectedFrom.Url);
+                    if (string.Equals(from.Host, organization.Host, StringComparison.OrdinalIgnoreCase)) signInHost = to.Host;
+                };
+
+                var current = "sign-in";
+                try
+                {
+                    await page.GotoAsync(Address(organization, appId, null));
+                    if (claims) await SignIn(page, settings, organization, () => signInHost, timeout);
+
+                    for (var i = 0; i < steps.Count; i++)
+                    {
+                        var (action, args) = steps[i];
+                        current = $"step {i + 1} ({action})";
+                        var note = await Step(page, organization, appId, action, args, timeout);
+                        if (action == "save") recordId = note;
+                        results.Add(new JObject { ["Step"] = i + 1, ["Action"] = action, ["Passed"] = true });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Playwright's call log can repeat typed values, so keep the first lines and remove the password.
+                    var message = string.Join(" ", ex.Message.Split('\n').Take(3)).Trim();
+                    error = Conn.Scrub($"Failed at {current}: {message}");
+                    try
+                    {
+                        screenshot = Path.Combine(Conn.OutputDirectory, $"ui-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N").Substring(0, 4)}.png");
+                        await page.ScreenshotAsync(new PageScreenshotOptions { Path = screenshot });
+                    }
+                    catch { screenshot = null; }
+                }
+            }
+
+            var result = new JObject { ["Passed"] = error == null, ["StepsRun"] = results.Count, ["StepsTotal"] = steps.Count };
+            if (recordId != null) result["SavedRecordId"] = recordId;
+            if (error != null)
+            {
+                result["Error"] = error;
+                result["Screenshot"] = screenshot;
+                result["Steps"] = results;
+            }
+            if (pageErrors.Count > 0) result["PageErrors"] = new JArray(pageErrors.Select(e => Conn.Scrub(e)));
+            return result;
+        }
+
+        private static void Note(List<string> list, string message)
+        {
+            lock (list)
+                if (list.Count < 10 && !string.IsNullOrWhiteSpace(message))
+                    list.Add(message.Length > 300 ? message.Substring(0, 300) + "..." : message);
+        }
+
+        private static string Address(Uri organization, string appId, JObject open)
+        {
+            var query = new List<string>();
+            if (!string.IsNullOrWhiteSpace(appId)) query.Add("appid=" + Uri.EscapeDataString(appId.Trim()));
+            if (open != null)
+            {
+                var entity = (string)open["entity"];
+                if (string.IsNullOrWhiteSpace(entity)) throw new ArgumentException("'open' needs an 'entity'.");
+                query.Add("etn=" + Uri.EscapeDataString(entity.Trim()));
+                query.Add("pagetype=entityrecord");
+                if (!string.IsNullOrWhiteSpace((string)open["id"])) query.Add("id=" + Uri.EscapeDataString(((string)open["id"]).Trim().Trim('{', '}')));
+                if (!string.IsNullOrWhiteSpace((string)open["formId"])) query.Add("extraqs=" + Uri.EscapeDataString("formid=" + ((string)open["formId"]).Trim()));
+            }
+            return new Uri(organization, "main.aspx").AbsoluteUri + (query.Count > 0 ? "?" + string.Join("&", query) : string.Empty);
+        }
+
+        private static async Task SignIn(IPage page, CrmSettings settings, Uri organization, Func<string> signInHost, int timeout)
+        {
+            lock (SignInSync)
+                if (_rejected != null && DateTime.UtcNow < _rejectedUntil)
+                    throw new InvalidOperationException(_rejected + " Not trying again for a few minutes, so the account is not locked out.");
+
+            var password = page.Locator("input[type=password]").First;
+            var sent = false;
+            var until = DateTime.UtcNow.AddMilliseconds(timeout);
+            while (DateTime.UtcNow < until)
+            {
+                var at = new Uri(page.Url);
+                var onSignIn = signInHost() != null && string.Equals(at.Host, signInHost(), StringComparison.OrdinalIgnoreCase) && at.Scheme == Uri.UriSchemeHttps;
+                var asking = false;
+                try { asking = await password.IsVisibleAsync(); } catch (PlaywrightException) { /* navigating */ }
+
+                if (asking && !sent)
+                {
+                    if (!onSignIn) throw new InvalidOperationException($"A password box appeared on {at.Host}, which is not the organization's sign-in server.");
+                    await page.Locator("input[name$=UserName i]").First.FillAsync(settings.Username.Contains("\\") || settings.Username.Contains("@") || string.IsNullOrWhiteSpace(settings.Domain)
+                        ? settings.Username : settings.Domain + "\\" + settings.Username);
+                    await password.FillAsync(settings.Password);
+                    await password.PressAsync("Enter");
+                    sent = true;
+                    await page.WaitForTimeoutAsync(1500);
+                    continue;
+                }
+                if (asking && sent && onSignIn && await page.Locator("#errorText").First.IsVisibleAsync())
+                {
+                    var reason = (await page.Locator("#errorText").First.InnerTextAsync()).Trim();
+                    if (reason.Length > 0)
+                    {
+                        lock (SignInSync) { _rejected = "ADFS did not accept the sign-in: " + reason; _rejectedUntil = DateTime.UtcNow.AddMinutes(5); }
+                        throw new InvalidOperationException(_rejected);
+                    }
+                }
+                if (!asking && string.Equals(at.Host, organization.Host, StringComparison.OrdinalIgnoreCase))
+                {
+                    await page.WaitForLoadStateAsync(LoadState.Load);
+                    // Still on the organization after loading: signed in (an ADFS redirect would have changed the host).
+                    await page.WaitForTimeoutAsync(1000);
+                    if (string.Equals(new Uri(page.Url).Host, organization.Host, StringComparison.OrdinalIgnoreCase)) return;
+                }
+                await page.WaitForTimeoutAsync(300);
+            }
+            throw new InvalidOperationException($"Sign-in did not finish; the browser stopped on {new Uri(page.Url).Host}.");
+        }
+
+        // The form lives in the top window (Unified Interface) or in a content frame (classic web client).
+        private const string FormReady = "() => !!(window.Xrm && Xrm.Page && Xrm.Page.data && Xrm.Page.data.entity)";
+
+        private static async Task<IFrame> FormFrame(IPage page, string entity, int timeout)
+        {
+            var until = DateTime.UtcNow.AddMilliseconds(timeout);
+            while (DateTime.UtcNow < until)
+            {
+                foreach (var frame in page.Frames.Reverse())
+                {
+                    try
+                    {
+                        if (await frame.EvaluateAsync<bool>(FormReady) &&
+                            (entity == null || await frame.EvaluateAsync<string>("() => Xrm.Page.data.entity.getEntityName()") == entity))
+                            return frame;
+                    }
+                    catch (PlaywrightException) { /* frame navigated or closed */ }
+                }
+                await page.WaitForTimeoutAsync(300);
+            }
+            throw new TimeoutException(entity == null ? "No CRM form is open (start with an 'open' step)." : $"The {entity} form did not load.");
+        }
+
+        private static async Task<string> Step(IPage page, Uri organization, string appId, string action, JObject args, int timeout)
+        {
+            var json = args.ToString(Newtonsoft.Json.Formatting.None);
+            switch (action)
+            {
+                case "open":
+                    await page.GotoAsync(Address(organization, appId, args));
+                    await FormFrame(page, ((string)args["entity"]).Trim().ToLowerInvariant(), timeout);
+                    return null;
+
+                case "wait":
+                    await page.WaitForTimeoutAsync((float)(Math.Max(0, Math.Min(60, (double?)args["seconds"] ?? 1)) * 1000));
+                    return null;
+
+                case "expectText":
+                {
+                    var text = Required(args, "contains");
+                    var until = DateTime.UtcNow.AddMilliseconds(timeout);
+                    while (DateTime.UtcNow < until)
+                    {
+                        foreach (var frame in page.Frames)
+                        {
+                            try { if (await frame.EvaluateAsync<bool>("t => !!document.body && document.body.innerText.includes(t)", text)) return null; }
+                            catch (PlaywrightException) { }
+                        }
+                        await page.WaitForTimeoutAsync(300);
+                    }
+                    throw new TimeoutException($"The text '{text}' did not appear.");
+                }
+
+                case "click":
+                {
+                    var selector = (string)args["selector"];
+                    var label = (string)args["text"];
+                    if (string.IsNullOrWhiteSpace(selector) && string.IsNullOrWhiteSpace(label)) throw new ArgumentException("'click' needs 'text' or 'selector'.");
+                    var until = DateTime.UtcNow.AddMilliseconds(timeout);
+                    while (DateTime.UtcNow < until)
+                    {
+                        foreach (var frame in page.Frames)
+                        {
+                            var candidates = !string.IsNullOrWhiteSpace(selector)
+                                ? new[] { frame.Locator(selector) }
+                                : new[]
+                                {
+                                    frame.GetByRole(AriaRole.Button, new FrameGetByRoleOptions { Name = label, Exact = true }),
+                                    frame.GetByRole(AriaRole.Menuitem, new FrameGetByRoleOptions { Name = label, Exact = true }),
+                                    frame.GetByText(label, new FrameGetByTextOptions { Exact = true })
+                                };
+                            foreach (var candidate in candidates)
+                            {
+                                try
+                                {
+                                    if (await candidate.First.IsVisibleAsync()) { await candidate.First.ClickAsync(); return null; }
+                                }
+                                catch (PlaywrightException) when (DateTime.UtcNow < until) { /* replaced while loading */ }
+                            }
+                        }
+                        await page.WaitForTimeoutAsync(300);
+                    }
+                    throw new TimeoutException($"Nothing to click matched '{label ?? selector}'.");
+                }
+            }
+
+            var form = await FormFrame(page, null, timeout);
+            switch (action)
+            {
+                case "set":
+                {
+                    Required(args, "field");
+                    var problem = await form.EvaluateAsync<string>(@"json => {
+                        const a = JSON.parse(json), at = Xrm.Page.getAttribute(a.field);
+                        if (!at) return 'The form has no field ' + a.field;
+                        let v = a.value === undefined ? null : a.value;
+                        if (v !== null && at.getAttributeType() === 'datetime') v = new Date(v);
+                        if (v !== null && at.getAttributeType() === 'lookup' && !Array.isArray(v)) v = [v];
+                        at.setValue(v); at.fireOnChange(); return null; }", json);
+                    if (problem != null) throw new InvalidOperationException(problem);
+                    return null;
+                }
+
+                case "save":
+                    await form.EvaluateAsync("() => new Promise((ok, no) => Xrm.Page.data.save().then(ok, e => no(new Error((e && e.message) || 'Save failed'))))")
+                        .WaitAsyncSafe(timeout);
+                    await page.WaitForTimeoutAsync(1000);
+                    form = await FormFrame(page, null, timeout);
+                    return (await form.EvaluateAsync<string>("() => Xrm.Page.data.entity.getId()"))?.Trim('{', '}');
+
+                default:
+                {
+                    // Returns null when the expectation holds, else what was found instead.
+                    const string Check = @"json => {
+                        const [kind, a] = JSON.parse(json);
+                        const at = a.field ? Xrm.Page.getAttribute(a.field) : null;
+                        const control = a.field ? Xrm.Page.getControl(a.field) : null;
+                        const say = v => JSON.stringify(v === undefined ? null : v);
+                        if (kind === 'expectNotification') {
+                            const text = document.body.innerText, found = text.includes(a.contains);
+                            return found === (a.present !== false) ? null : (found ? 'it is shown' : 'it is not shown');
+                        }
+                        if (kind === 'expectVisible') {
+                            let item = control;
+                            if (a.tab) item = Xrm.Page.ui.tabs.get(a.tab);
+                            if (a.section) { const p = a.section.split('.'), t = Xrm.Page.ui.tabs.get(p[0]); item = t && t.sections.get(p[1]); }
+                            if (!item) return 'it is not on the form';
+                            const v = item.getVisible(); return v === (a.visible !== false) ? null : 'visible is ' + v;
+                        }
+                        if (!at) return 'the form has no field ' + a.field;
+                        if (kind === 'expectRequired') { const l = at.getRequiredLevel(); return l === a.level ? null : 'level is ' + l; }
+                        if (kind === 'expectDisabled') { if (!control) return 'it is not on the form'; const d = control.getDisabled(); return d === (a.disabled !== false) ? null : 'disabled is ' + d; }
+                        let v = at.getValue();
+                        if (v instanceof Date) v = v.toISOString();
+                        let want = a.equals === undefined ? null : a.equals;
+                        if (at.getAttributeType() === 'lookup' && v) {
+                            const x = v[0], id = x.id.replace(/[{}]/g, '').toLowerCase(), w = want && typeof want === 'object' ? want.id : want;
+                            return String(w).replace(/[{}]/g, '').toLowerCase() === id || w === x.name ? null : 'value is ' + say(x.name) + ' (' + id + ')';
+                        }
+                        if (at.getAttributeType() === 'datetime' && v && want) return v.startsWith(want) ? null : 'value is ' + say(v);
+                        return say(v) === say(want) ? null : 'value is ' + say(v); }";
+                    if (action == "expectNotification") Required(args, "contains");
+                    else if (action != "expectVisible") Required(args, "field");
+                    var payload = new JArray(action, args).ToString(Newtonsoft.Json.Formatting.None);
+                    var until = DateTime.UtcNow.AddMilliseconds(Math.Min(timeout, 8000));
+                    string found;
+                    do
+                    {
+                        form = await FormFrame(page, null, timeout);
+                        found = await form.EvaluateAsync<string>(Check, payload);
+                        if (found == null) return null;
+                        await page.WaitForTimeoutAsync(300);
+                    } while (DateTime.UtcNow < until);
+                    throw new InvalidOperationException($"Expected {json}, but {found}.");
+                }
+            }
+        }
+
+        private static string Required(JObject args, string key)
+        {
+            var value = (string)args[key];
+            return string.IsNullOrWhiteSpace(value) ? throw new ArgumentException($"The step needs '{key}'.") : value;
+        }
+    }
+
+    internal static class UiTestExtensions
+    {
+        public static T SingleOrDefaultSafe<T>(this IEnumerable<T> items) where T : class
+        {
+            var list = items.Take(2).ToList();
+            return list.Count == 1 ? list[0] : null;
+        }
+
+        public static async Task WaitAsyncSafe(this Task task, int milliseconds)
+        {
+            if (await Task.WhenAny(task, Task.Delay(milliseconds)) != task) throw new TimeoutException("Timed out.");
+            await task;
+        }
+    }
+}

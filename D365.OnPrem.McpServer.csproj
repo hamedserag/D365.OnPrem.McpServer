@@ -9,6 +9,8 @@
     <AssemblyName>D365.OnPrem.McpServer</AssemblyName>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
+    <!-- Ship only the Windows Node driver for UI tests; the browser is the installed Edge. -->
+    <PlaywrightPlatform>win</PlaywrightPlatform>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
     <!-- Copy SDK XML docs next to the binaries so the describe_sdk_* tools can surface summaries. -->
@@ -16,6 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Playwright" Version="1.49.0" />
     <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
     <PackageReference Include="Microsoft.CrmSdk.CoreAssemblies" Version="9.0.2.51" />

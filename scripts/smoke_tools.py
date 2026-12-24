@@ -50,6 +50,7 @@ lite = {t["name"] for t in tools("lite")}
 assert lite == LITE, f"lite mismatch: missing {LITE - lite}, extra {lite - LITE}"
 readonly = tools("readonly")
 assert readonly and all(t.get("annotations", {}).get("readOnlyHint") for t in readonly), "readonly preset leaked a write tool"
+assert "list_ui_tests" in {t["name"] for t in readonly} and "run_ui_test" in names
 assert {"odata_request", "create_custom_api", "get_custom_api"} <= set(names), "new tools are not published"
 assert not {"odata_request", "create_custom_api", "create_entity", "delete_record", "update_record", "import_solution"} & {t["name"] for t in readonly}
 minus = {t["name"] for t in tools("lite,-get_choices")}

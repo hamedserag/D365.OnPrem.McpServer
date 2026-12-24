@@ -23,6 +23,11 @@ jobs:
           if (-not (Test-Path publish/D365.OnPrem.McpServer.exe)) { throw "server exe missing" }
       - name: Smoke test published tools (D365_TOOLS presets)
         run: python scripts/smoke_tools.py publish/D365.OnPrem.McpServer.exe
+      - name: Smoke test UI testing in Edge (fake CRM and ADFS)
+        shell: pwsh
+        run: |
+          Add-Content -Path "$env:WINDIR\System32\drivers\etc\hosts" -Value "`n127.0.0.1 org.fake.test sts.fake.test"
+          python scripts/smoke_ui.py publish/D365.OnPrem.McpServer.exe
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
