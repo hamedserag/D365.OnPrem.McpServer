@@ -61,14 +61,15 @@ namespace D365.OnPrem.McpServer.Tools
 
         [McpServerTool(Name = "run_ui_test", Destructive = true)]
         [Description("Run a UI test of CRM forms in Microsoft Edge on this computer, signed in with the active profile, and return pass/fail per step. " +
-                     "A screenshot path and page errors are returned on failure. Pass 'test' to run new steps (with 'name' and save=true to keep them), " +
+                     "A screenshot path and page errors are returned on failure; record=true also saves a screenshot after every step and a playable HTML report, for a person to check. Pass 'test' to run new steps (with 'name' and save=true to keep them), " +
                      "or only 'name' to rerun a saved test. Needs a writable profile; records changed through the UI are not backed up.")]
         public string RunUiTest(
             [Description("Name of a saved test, or the name to save this one under.")] string name = null,
             [Description(StepHelp)] JsonElement? test = null,
             [Description("Save 'test' under 'name'.")] bool save = false,
             [Description("Show the browser window while the test runs.")] bool show = false,
-            [Description("Seconds to wait for each page or expectation (default 30).")] int timeoutSeconds = 30) => Write("run_ui_test", () =>
+            [Description("Seconds to wait for each page or expectation (default 30).")] int timeoutSeconds = 30,
+            [Description("Save a screenshot after each step and an HTML report that plays them. Returns the file path only.")] bool record = false) => Write("run_ui_test", () =>
         {
             var definition = JsonArg.ToObject(test, "test");
             if (definition == null)
@@ -86,7 +87,8 @@ namespace D365.OnPrem.McpServer.Tools
             }
 
             var settings = Conn.Settings;
-            var result = Execute(settings, (string)definition["appId"], steps, show, Math.Max(5, Math.Min(120, timeoutSeconds)) * 1000).GetAwaiter().GetResult();
+            var result = Execute(settings, (string)definition["appId"], steps, show, Math.Max(5, Math.Min(120, timeoutSeconds)) * 1000,
+                record ? new UiRunReport(Conn.OutputDirectory, name ?? "UI test") : null).GetAwaiter().GetResult();
             Conn.Activity?.Write(settings.ProfileName, "UI test", name ?? "(unsaved)", (bool)result["Passed"], (string)result["Error"], null);
             return result;
         });
@@ -119,7 +121,7 @@ namespace D365.OnPrem.McpServer.Tools
 
         // ---------- run ----------
 
-        private async Task<JObject> Execute(CrmSettings settings, string appId, List<(string Action, JObject Args)> steps, bool show, int timeout)
+        private async Task<JObject> Execute(CrmSettings settings, string appId, List<(string Action, JObject Args)> steps, bool show, int timeout, UiRunReport report)
         {
             if (!Uri.TryCreate(settings.Url?.Trim(), UriKind.Absolute, out var url)) throw new InvalidOperationException("UI tests need a profile with an organization URL.");
             var organization = new Uri(url.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/");
@@ -172,6 +174,7 @@ namespace D365.OnPrem.McpServer.Tools
                 };
 
                 var current = "sign-in";
+                var caption = "Sign-in";
                 try
                 {
                     await page.GotoAsync(Address(organization, appId, null));
@@ -182,10 +185,12 @@ namespace D365.OnPrem.McpServer.Tools
                     {
                         var (action, args) = steps[i];
                         current = $"step {i + 1} ({action})";
+                        caption = $"{i + 1}. {action} {args.ToString(Newtonsoft.Json.Formatting.None)}";
                         Trace(current);
                         var note = await Step(page, organization, appId, action, args, timeout);
                         if (action == "save") recordId = note;
                         results.Add(new JObject { ["Step"] = i + 1, ["Action"] = action, ["Passed"] = true });
+                        if (report != null) await report.Capture(page, caption, (string)args["field"], null);
                     }
                 }
                 catch (Exception ex)
@@ -200,11 +205,14 @@ namespace D365.OnPrem.McpServer.Tools
                         await page.ScreenshotAsync(new PageScreenshotOptions { Path = screenshot });
                     }
                     catch { screenshot = null; }
+                    // No picture of a failed sign-in: the page can show the user name.
+                    if (report != null && current != "sign-in") await report.Capture(page, caption, null, error);
                 }
             }
 
             var result = new JObject { ["Passed"] = error == null, ["StepsRun"] = results.Count, ["StepsTotal"] = steps.Count };
             if (recordId != null) result["SavedRecordId"] = recordId;
+            if (report != null) result["Report"] = report.Write(Conn.Scrub(error));
             if (error != null)
             {
                 result["Error"] = error;
@@ -451,6 +459,79 @@ namespace D365.OnPrem.McpServer.Tools
             var value = (string)args[key];
             return string.IsNullOrWhiteSpace(value) ? throw new ArgumentException($"The step needs '{key}'.") : value;
         }
+    }
+
+    /// <summary>Screenshots of a run and one self-contained HTML page that plays them like a short video.</summary>
+    internal sealed class UiRunReport
+    {
+        private readonly string _folder;
+        private readonly string _title;
+        private readonly List<(string Caption, string Error, string File)> _frames = new List<(string, string, string)>();
+
+        public UiRunReport(string outputDirectory, string title)
+        {
+            _title = title;
+            _folder = Path.Combine(outputDirectory, $"ui-run-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N").Substring(0, 4)}");
+        }
+
+        public async Task Capture(IPage page, string caption, string field, string error)
+        {
+            try
+            {
+                Directory.CreateDirectory(_folder);
+                await page.WaitForTimeoutAsync(800);   // let the form redraw
+                await Mark(page, field, true);
+                var file = Path.Combine(_folder, $"{_frames.Count + 1:00}.png");
+                await page.ScreenshotAsync(new PageScreenshotOptions { Path = file });
+                await Mark(page, field, false);
+                _frames.Add((caption, error, file));
+            }
+            catch (PlaywrightException) { /* a picture must never change the test result */ }
+            catch (IOException) { }
+        }
+
+        // Scroll the step's field into view and outline it, without moving the form's focus.
+        private static async Task Mark(IPage page, string field, bool on)
+        {
+            if (string.IsNullOrWhiteSpace(field)) return;
+            foreach (var frame in page.Frames)
+            {
+                try
+                {
+                    await frame.EvaluateAsync(@"([f, on]) => {
+                        const e = document.querySelector('[data-id=""' + CSS.escape(f) + '""]') || document.getElementById(f);
+                        if (!e) return;
+                        if (on) e.scrollIntoView({block: 'center'});
+                        e.style.outline = on ? '3px solid #e8590c' : ''; }", new object[] { field, on });
+                }
+                catch (PlaywrightException) { }
+            }
+        }
+
+        public string Write(string error)
+        {
+            Directory.CreateDirectory(_folder);
+            var figures = string.Concat(_frames.Select(f =>
+                $"<figure class='{(f.Error == null ? "ok" : "bad")}'><figcaption><b>{(f.Error == null ? "PASS" : "FAIL")}</b> {Html(f.Caption)}" +
+                (f.Error == null ? "" : "<br>" + Html(f.Error)) +
+                $"</figcaption><img src='data:image/png;base64,{Convert.ToBase64String(File.ReadAllBytes(f.File))}'></figure>"));
+            var page = "<!doctype html><meta charset='utf-8'><title>" + Html(_title) + "</title><style>" +
+                       "body{font:14px Segoe UI,sans-serif;margin:16px;background:#f4f4f4}figure{margin:0 0 16px;background:#fff;border-left:6px solid #2b8a3e;padding:8px}" +
+                       "figure.bad{border-color:#c92a2a}img{max-width:100%;border:1px solid #ddd}body.play figure{display:none}body.play figure.on{display:block}" +
+                       "body.play img{max-height:82vh}button{margin-right:6px;padding:4px 14px}</style>" +
+                       "<h2>" + Html(_title) + " - " + (error == null ? "PASSED" : "FAILED") + "</h2><p>" + Html(DateTime.Now.ToString("yyyy-MM-dd HH:mm")) + "</p>" +
+                       (error == null ? "" : "<p>" + Html(error) + "</p>") +
+                       "<p><button id='play'>Play</button><button id='all'>Show all</button></p>" + figures +
+                       "<script>const f=[...document.querySelectorAll('figure')];let t,i;function stop(){clearInterval(t);document.body.classList.remove('play')}" +
+                       "function show(){f.forEach((e,n)=>e.classList.toggle('on',n===i))}" +
+                       "document.getElementById('play').onclick=()=>{stop();i=0;document.body.classList.add('play');show();t=setInterval(()=>{if(i<f.length-1){i++;show()}else clearInterval(t)},1800)};" +
+                       "document.getElementById('all').onclick=stop;</script>";
+            var path = Path.Combine(_folder, "report.html");
+            File.WriteAllText(path, page, new System.Text.UTF8Encoding(false));
+            return path;
+        }
+
+        private static string Html(string text) => System.Net.WebUtility.HtmlEncode(text ?? string.Empty);
     }
 
     internal static class UiTestExtensions

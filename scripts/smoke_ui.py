@@ -128,6 +128,11 @@ check("saved test reruns", not error and json.loads(text)["Passed"], text)
 error, text = call({"test": {"steps": [{"open": {"entity": "account"}}, {"expectValue": {"field": "name", "equals": "other"}}]}, "timeoutSeconds": 10})
 result = json.loads(text)
 check("failure is reported with a screenshot", not result["Passed"] and "value is" in result["Error"] and os.path.exists(result["Screenshot"]), text)
+error, text = call({"name": "smoke", "record": True})
+report = json.loads(text).get("Report", "")
+page = open(report, encoding="utf-8").read() if os.path.exists(report) else ""
+check("recording: a picture per step and a report", page.count("<figure") == len(steps) and "PASSED" in page
+      and len([f for f in os.listdir(os.path.dirname(report)) if f.endswith(".png")]) == len(steps), text)
 del logins[:]
 error, text = call({"name": "smoke", "timeoutSeconds": 10}, {"D365_PASSWORD": "wrong"})
 check("wrong password tried once", "Incorrect user ID" in text and len(logins) == 1, text + " logins=%d" % len(logins))
