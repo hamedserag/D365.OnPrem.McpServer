@@ -36,6 +36,8 @@ namespace D365.OnPrem.McpServer.Crm
         private readonly bool _claims;
         private readonly Uri _organization;
         private bool _signedIn;
+        /// <summary>The steps of the last sign-in, for error messages: addresses without query strings and cookie names, never values.</summary>
+        private readonly List<string> _trace = new List<string>();
         private string _rejected;
         private DateTime _rejectedUntil;
 
@@ -191,6 +193,16 @@ namespace D365.OnPrem.McpServer.Crm
         {
             if (_rejected != null && DateTime.UtcNow < _rejectedUntil)
                 throw new InvalidOperationException(_rejected + " Not trying again for a few minutes, so the account is not locked out. Fix the profile's password in the manager page, then switch_profile.");
+            _trace.Clear();
+            try { SignInSteps(); }
+            catch (InvalidOperationException ex) when (_trace.Count > 0)
+            {
+                throw new InvalidOperationException(ex.Message + " Sign-in steps: " + string.Join(" -> ", _trace), ex);
+            }
+        }
+
+        private void SignInSteps()
+        {
             if (string.IsNullOrEmpty(Settings.Username) || string.IsNullOrEmpty(Settings.Password))
                 throw new InvalidOperationException("IFD/Claims sign-in needs a user name and password in the profile.");
             if (_organization.Scheme != Uri.UriSchemeHttps)
@@ -202,6 +214,7 @@ namespace D365.OnPrem.McpServer.Crm
 
             var page = Follow(HttpMethod.Get, new Uri(_organization, "main.aspx"), null, allowed, tokenHosts, ref stsHost);
             var passwordSent = false;
+            var tokenSent = false;
             for (var step = 0; step < 6; step++)
             {
                 var forms = Forms(page.Html);
@@ -216,6 +229,7 @@ namespace D365.OnPrem.McpServer.Crm
                     if (!tokenHosts.Contains(target.Host) && !(fromSignInServer && SameParentDomain(target.Host, _organization.Host)))
                         throw new InvalidOperationException($"Sign-in stopped: the token would have gone to {target.Host}, which is outside the organization's domain.");
                     allowed.Add(target.Host);
+                    tokenSent = true;
                     page = Follow(HttpMethod.Post, target, token.Fields, allowed, tokenHosts, ref stsHost);
                     continue;
                 }
@@ -225,8 +239,17 @@ namespace D365.OnPrem.McpServer.Crm
                 {
                     if (passwordSent)
                     {
-                        _rejected = "ADFS did not accept the profile's user name or password" + ErrorText(page.Html) + ".";
+                        // Pause either way, so a failing sign-in is never repeated in a loop against the account.
                         _rejectedUntil = DateTime.UtcNow + RejectedPause;
+                        if (tokenSent)
+                        {
+                            _rejected = "ADFS accepted the password and issued a token, but then showed the login form again: the session was not kept.";
+                            throw new InvalidOperationException(_rejected);
+                        }
+                        var reason = ErrorText(page.Html);
+                        _rejected = reason.Length > 0
+                            ? "ADFS did not accept the profile's user name or password" + reason + "."
+                            : "ADFS showed the login form again after the password was sent, without giving a reason.";
                         throw new InvalidOperationException(_rejected);
                     }
                     var target = new Uri(page.Address, login.Action);
@@ -289,6 +312,7 @@ namespace D365.OnPrem.McpServer.Crm
                     {
                         var status = (int)response.StatusCode;
                         var location = response.Headers.Location;
+                        Trace(method, address, status, location, response);
                         if (status < 300 || status >= 400 || location == null)
                             return new Page { Address = address, Status = status, Html = Read(response) };
 
@@ -326,6 +350,23 @@ namespace D365.OnPrem.McpServer.Crm
             var dot = organizationHost.IndexOf('.');
             var parent = dot < 0 ? string.Empty : organizationHost.Substring(dot);
             return parent.IndexOf('.', 1) > 0 && host.EndsWith(parent, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void Trace(HttpMethod method, Uri address, int status, Uri location, HttpResponseMessage response)
+        {
+            var step = $"{method} {address.Host}{address.AbsolutePath} {status}";
+            if (location != null)
+            {
+                var next = location.IsAbsoluteUri ? location : new Uri(address, location);
+                step += $" to {next.Host}{next.AbsolutePath}";
+            }
+            if (response.Headers.TryGetValues("Set-Cookie", out var cookies))
+                step += " [cookies " + string.Join(", ", cookies.Select(c =>
+                {
+                    var scope = Regex.Match(c, @";\s*domain=([^;]+)", RegexOptions.IgnoreCase);
+                    return c.Split('=')[0].Trim() + (scope.Success ? "@" + scope.Groups[1].Value.Trim() : string.Empty);
+                })) + "]";
+            _trace.Add(step);
         }
 
         private static void RequireHttps(Uri address)
