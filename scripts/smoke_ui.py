@@ -23,7 +23,7 @@ setTimeout(() => window.Xrm = {Page: {getAttribute: attribute,
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
-        pass
+        print("fake:", self.headers.get("Host"), self.command, self.path.split("?")[0], file=sys.stderr, flush=True)
 
     def reply(self, code, body="", headers=None):
         data = body.encode()
@@ -76,7 +76,7 @@ def call(arguments, extra=None):
     env.pop("D365_TOOLS", None)
     env.pop("D365_READ_ONLY", None)
     env.update(extra or {})
-    p = subprocess.Popen([EXE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, encoding="utf-8")
+    p = subprocess.Popen([EXE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, env=env, text=True, encoding="utf-8")
     def send(obj):
         p.stdin.write(json.dumps(obj) + "\n")
         p.stdin.flush()

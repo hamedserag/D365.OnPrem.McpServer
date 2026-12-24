@@ -129,9 +129,11 @@ namespace D365.OnPrem.McpServer.Tools
             var pageErrors = new List<string>();
             string error = null, screenshot = null, recordId = null;
 
+            Trace("starting Playwright");
             using (var playwright = await Playwright.CreateAsync())
             await using (var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Channel = "msedge", Headless = !show }))
             {
+                Trace("Edge " + browser.Version + " started");
                 var options = new BrowserNewContextOptions
                 {
                     IgnoreHTTPSErrors = settings.IgnoreSslErrors,
@@ -166,12 +168,14 @@ namespace D365.OnPrem.McpServer.Tools
                 try
                 {
                     await page.GotoAsync(Address(organization, appId, null));
+                    Trace("at " + new Uri(page.Url).Host);
                     if (claims) await SignIn(page, settings, organization, () => signInHost, timeout);
 
                     for (var i = 0; i < steps.Count; i++)
                     {
                         var (action, args) = steps[i];
                         current = $"step {i + 1} ({action})";
+                        Trace(current);
                         var note = await Step(page, organization, appId, action, args, timeout);
                         if (action == "save") recordId = note;
                         results.Add(new JObject { ["Step"] = i + 1, ["Action"] = action, ["Passed"] = true });
@@ -182,6 +186,7 @@ namespace D365.OnPrem.McpServer.Tools
                     // Playwright's call log can repeat typed values, so keep the first lines and remove the password.
                     var message = string.Join(" ", ex.Message.Split('\n').Take(3)).Trim();
                     error = Conn.Scrub($"Failed at {current}: {message}");
+                    Trace(error);
                     try
                     {
                         screenshot = Path.Combine(Conn.OutputDirectory, $"ui-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N").Substring(0, 4)}.png");
@@ -202,6 +207,8 @@ namespace D365.OnPrem.McpServer.Tools
             if (pageErrors.Count > 0) result["PageErrors"] = new JArray(pageErrors.Select(e => Conn.Scrub(e)));
             return result;
         }
+
+        private static void Trace(string message) => Console.Error.WriteLine("ui-test: " + message);
 
         private static void Note(List<string> list, string message)
         {
