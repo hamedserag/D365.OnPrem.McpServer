@@ -129,8 +129,15 @@ namespace D365.OnPrem.McpServer.Tools
             var pageErrors = new List<string>();
             string error = null, screenshot = null, recordId = null;
 
-            Trace("starting Playwright");
-            using (var playwright = await Playwright.CreateAsync())
+            Trace("starting Playwright (console input code page " + Console.InputEncoding.CodePage + ")");
+            // .NET Framework prefixes a redirected child's input with the console encoding's byte order mark,
+            // which corrupts the Playwright driver protocol and hangs it. Use UTF-8 without one.
+            try { if (Console.InputEncoding.GetPreamble().Length > 0) Console.InputEncoding = new System.Text.UTF8Encoding(false); }
+            catch (IOException) { /* no console */ }
+            var starting = Playwright.CreateAsync();
+            if (await Task.WhenAny(starting, Task.Delay(30000)) != starting)
+                throw new TimeoutException("The browser driver did not start within 30 seconds.");
+            using (var playwright = await starting)
             await using (var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Channel = "msedge", Headless = !show }))
             {
                 Trace("Edge " + browser.Version + " started");
