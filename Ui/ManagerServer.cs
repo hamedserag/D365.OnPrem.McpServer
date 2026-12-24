@@ -28,12 +28,14 @@ namespace D365.OnPrem.McpServer.Ui
         private readonly CrmConnection _conn;
         private readonly BackupStore _backups;
         private readonly ActivityLog _activity;
+        private readonly UiRunStore _runs;
         private HttpListener _listener;
         private CancellationTokenSource _cts;
         private string _token;
 
-        public ManagerServer(SettingsStore store, CrmConnection conn, BackupStore backups, ActivityLog activity)
+        public ManagerServer(SettingsStore store, CrmConnection conn, BackupStore backups, ActivityLog activity, UiRunStore runs)
         {
+            _runs = runs;
             _store = store;
             _conn = conn;
             _backups = backups;
@@ -43,6 +45,10 @@ namespace D365.OnPrem.McpServer.Ui
         public int Port { get; private set; }
         public string Url => Port > 0 ? $"http://localhost:{Port}/?t={_token}" : null;
         public string StartError { get; private set; }
+
+        /// <summary>Link into the test player; the fragment picks a suite, case, run or step. Null while the page is off.</summary>
+        public string PlayerUrl(string fragment = null) =>
+            Port > 0 ? $"http://localhost:{Port}/player?t={_token}" + (string.IsNullOrEmpty(fragment) ? "" : "#" + fragment) : null;
 
         public Task StartAsync(CancellationToken cancellationToken)
         {
@@ -137,7 +143,7 @@ namespace D365.OnPrem.McpServer.Ui
                 }
 
                 var path = req.Url.AbsolutePath.TrimEnd('/');
-                if (req.HttpMethod == "GET" && (path == "" || path == "/index.html"))
+                if (req.HttpMethod == "GET" && (path == "" || path == "/index.html" || path == "/player"))
                 {
                     if (!TokenEquals(req.QueryString["t"]))
                     {
@@ -145,8 +151,8 @@ namespace D365.OnPrem.McpServer.Ui
                             "<p style='font-family:sans-serif'>Open the manager with the link Claude gives you (ask Claude to <b>open the manager</b>), or the link in %APPDATA%\\D365McpServer\\manager-url.txt.</p>");
                         return;
                     }
-                    res.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'";
-                    Send(res, 200, "text/html; charset=utf-8", Page.Value);
+                    res.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; base-uri 'none'; form-action 'none'";
+                    Send(res, 200, "text/html; charset=utf-8", path == "/player" ? Player.Value : Page.Value);
                     return;
                 }
 
@@ -155,6 +161,17 @@ namespace D365.OnPrem.McpServer.Ui
                 if (req.HttpMethod != "GET" && !(req.ContentType ?? string.Empty).StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
                 {
                     Json(res, 415, new JObject { ["error"] = "JSON body required." });
+                    return;
+                }
+
+                if (req.HttpMethod == "GET" && path == "/api/run-image")
+                {
+                    var picture = _runs.Image(req.QueryString["id"], req.QueryString["file"]);
+                    res.StatusCode = 200;
+                    res.ContentType = "image/png";
+                    res.ContentLength64 = picture.Length;
+                    res.OutputStream.Write(picture, 0, picture.Length);
+                    res.OutputStream.Close();
                     return;
                 }
 
@@ -177,6 +194,14 @@ namespace D365.OnPrem.McpServer.Ui
                 case "PUT /api/profiles": return SaveProfile(body);
                 case "DELETE /api/profiles": return DeleteProfile(Str(body, "name"));
                 case "POST /api/profiles/test": return TestProfile(body);
+                case "GET /api/runs": return new JObject { ["runs"] = _runs.List(), ["tests"] = _runs.Tests() };
+                case "GET /api/run": return _runs.Get(req.QueryString["id"]);
+                case "POST /api/run-review":
+                    _runs.SetReview(Str(body, "id"), (int?)body["step"] ?? 0, (string)body["verdict"] ?? "", (string)body["comment"]);
+                    return new JObject { ["ok"] = true };
+                case "DELETE /api/runs":
+                    _runs.Delete(Str(body, "id"));
+                    return new JObject { ["ok"] = true };
                 case "PUT /api/test-users": return SaveTestUser(body);
                 case "DELETE /api/test-users": return DeleteTestUser(Str(body, "profile"), Str(body, "key"));
                 case "POST /api/active": return SetActive(Str(body, "name"));
@@ -422,11 +447,14 @@ namespace D365.OnPrem.McpServer.Ui
             res.OutputStream.Close();
         }
 
-        private static readonly Lazy<string> Page = new Lazy<string>(() =>
+        private static readonly Lazy<string> Page = new Lazy<string>(() => Resource("manager.html"));
+        private static readonly Lazy<string> Player = new Lazy<string>(() => Resource("player.html"));
+
+        private static string Resource(string name)
         {
-            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("manager.html"))
-            using (var r = new StreamReader(s ?? throw new InvalidOperationException("manager.html resource missing."), Encoding.UTF8))
+            using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (var r = new StreamReader(s ?? throw new InvalidOperationException(name + " resource missing."), Encoding.UTF8))
                 return r.ReadToEnd();
-        });
+        }
     }
 }

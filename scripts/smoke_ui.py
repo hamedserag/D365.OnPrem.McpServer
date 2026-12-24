@@ -3,7 +3,7 @@
 Usage: python scripts/smoke_ui.py publish/D365.OnPrem.McpServer.exe
 Needs org.fake.test and sts.fake.test pointing at 127.0.0.1 (hosts file) and openssl on PATH.
 """
-import html, http.server, json, os, shutil, ssl, subprocess, sys, tempfile, threading, urllib.parse as u
+import html, http.server, json, os, shutil, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, urllib.parse as u
 
 EXE = sys.argv[1]
 PORT = 8443
@@ -129,11 +129,19 @@ check("saved test reruns", not error and json.loads(text)["Passed"], text)
 error, text = call({"test": {"steps": [{"open": {"entity": "account"}}, {"expectValue": {"field": "name", "equals": "other"}}]}, "timeoutSeconds": 10})
 result = json.loads(text)
 check("failure is reported with a screenshot", not result["Passed"] and "value is" in result["Error"] and os.path.exists(result["Screenshot"]), text)
-error, text = call({"name": "smoke", "record": True})
-report = json.loads(text).get("Report", "")
-page = open(report, encoding="utf-8").read() if os.path.exists(report) else ""
-check("recording: a picture per step and a report", page.count("<figure") == len(steps) and "PASSED" in page
-      and len([f for f in os.listdir(os.path.dirname(report)) if f.endswith(".png")]) == len(steps), text)
+def runs():
+    root = os.path.join(work, "ui-runs")
+    return [json.load(open(os.path.join(root, d, "run.json"), encoding="utf-8")) for d in sorted(os.listdir(root))]
+
+
+error, text = call({"name": "smoke", "suite": "Accounts"})
+run = next(r for r in runs() if r["id"] == json.loads(text)["Run"])
+kinds = {s["n"]: s for s in run["steps"]}
+folder = os.path.join(work, "ui-runs", run["id"])
+check("run recorded with a picture per step", run["suite"] == "Accounts" and run["passed"] and len(run["steps"]) == len(steps)
+      and all(os.path.exists(os.path.join(folder, s["after"])) for s in run["steps"]), text)
+check("click step has its area and a before picture", kinds[9]["kind"] == "click" and kinds[9]["box"]["w"] > 0
+      and os.path.exists(os.path.join(folder, kinds[9]["before"])), json.dumps(kinds[9]))
 del logins[:]
 error, text = call({"name": "smoke", "timeoutSeconds": 10}, {"D365_PASSWORD": "wrong"})
 check("wrong password tried once", "Incorrect user ID" in text and len(logins) == 1, text + " logins=%d" % len(logins))
@@ -156,12 +164,47 @@ try:
     result = json.loads(text)
     check("two users in one test", not error and result["Passed"], text)
     check("each user signs in once, in turn", [l["UserName"] for l in logins] == ["DOM\\agent", "DOM\\user"], str(logins))
-    check("report names the user", "[agent] 2. open" in open(result["Report"], encoding="utf-8").read(), text)
+    check("run names the user", [s for s in runs() if s["id"] == result["Run"]][0]["steps"][1]["user"] == "agent", text)
     check("test passwords not in result", "agent-pass" not in text, "leaked")
     error, text = call({"test": {"steps": [{"as": {"user": "nobody"}}]}})
     check("unknown test user is refused", error and "not a test user" in text, text)
 finally:
     for target in targets:
         subprocess.call(["cmdkey", "/delete:" + target], stdout=subprocess.DEVNULL)
+
+# the player: served with the token only, lists the runs, serves pictures and keeps a review
+env = dict(os.environ, D365_SETTINGS_DIR=work, D365_MANAGER_PORT="8955", NO_PROXY="*")
+env.pop("D365_MANAGER_DISABLED", None)
+server_process = subprocess.Popen([EXE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+try:
+    url_file = os.path.join(work, "manager-url.txt")
+    for _ in range(100):
+        if os.path.exists(url_file):
+            break
+        time.sleep(0.2)
+    base, token = open(url_file).read().split("/?t=")
+
+    def web(path, data=None, key=token):
+        request = urllib.request.Request(base + path, json.dumps(data).encode() if data else None,
+                                         {"X-Manager-Token": key, "Content-Type": "application/json"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as response:
+            return response.read()
+
+    listing = json.loads(web("/api/runs"))
+    newest = listing["runs"][0]
+    one = json.loads(web("/api/run?id=" + newest["id"]))
+    check("player lists runs and cases", "<title>D365 Test Player" in web("/player?t=" + token).decode()
+          and any(t["case"] == "smoke" for t in listing["tests"]), json.dumps(listing)[:500])
+    check("player serves a picture", web("/api/run-image?id=%s&file=%s" % (newest["id"], one["steps"][0]["after"]))[:4] == b"\x89PNG", "")
+    web("/api/run-review", {"id": newest["id"], "step": 1, "verdict": "wrong", "comment": "check this"})
+    check("review is kept", json.loads(web("/api/run?id=" + newest["id"]))["steps"][0]["review"]["comment"] == "check this", "")
+    for label, path, key in (("no token", "/api/runs", "x"), ("path traversal", "/api/run-image?id=..&file=settings.json", token)):
+        try:
+            web(path, key=key)
+            check(label + " refused", False, "served")
+        except urllib.error.HTTPError as ex:
+            check(label + " refused", ex.code in (400, 401), str(ex.code))
+finally:
+    server_process.kill()
 shutil.rmtree(work, ignore_errors=True)
 print("UI smoke PASS")
