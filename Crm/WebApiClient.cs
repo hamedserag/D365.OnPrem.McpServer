@@ -217,6 +217,17 @@ namespace D365.OnPrem.McpServer.Crm
             var tokenSent = false;
             for (var step = 0; step < 6; step++)
             {
+                // The token has been delivered and CRM answered with a page: signed in. CRM's own page can carry
+                // hidden sign-in fields, and submitting those starts the sign-in again and loses the session.
+                if (tokenSent && page.Status == 200
+                    && string.Equals(page.Address.Host, _organization.Host, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(page.Address.Host, stsHost, StringComparison.OrdinalIgnoreCase))
+                {
+                    _signedIn = true;
+                    _rejected = null;
+                    return;
+                }
+
                 var forms = Forms(page.Html);
                 var token = forms.FirstOrDefault(f => f.Fields.ContainsKey("wresult"));
                 if (token != null)

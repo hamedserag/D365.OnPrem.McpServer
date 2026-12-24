@@ -33,3 +33,5 @@ jobs:
         with:
           name: D365.OnPrem.McpServer-${{ github.ref_name }}-${{ github.sha }}
           path: publish/
+          # The Playwright driver lives in publish\.playwright; hidden folders are left out by default.
+          include-hidden-files: true
