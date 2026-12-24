@@ -118,6 +118,7 @@ Settings: `D365_PROFILE` picks a profile regardless of the active one; `D365_SET
 | Area | Tools |
 | --- | --- |
 | Plugins | `list_plugin_assemblies`, `list_plugin_steps`, `register_assembly` (registers or updates a DLL and finds its `IPlugin` / `CodeActivity` classes), `register_step`, `update_step`, `set_step_state`, `delete_step`, `register_image`, `delete_image`, `delete_plugin_type`, `unregister_assembly` |
+| Custom APIs | `list_custom_apis`, `get_custom_api`, `create_custom_api` (with parameters and plugin type, in one transaction), `update_custom_api`, `delete_custom_api` |
 | Plugin projects | `create_plugin_project`: signed .NET 4.6.2 project with `PluginBase`, a sample plugin and a GitHub Actions build |
 | Processes | `list_workflows` (workflows, business rules, actions, dialogs, BPFs), `get_workflow`, `set_workflow_state`, `update_workflow`, `clone_workflow`, `delete_workflow` |
 | Ribbon | `get_ribbon` (full merged ribbon to a file), `get_ribbon_diff`, `set_ribbon_diff` (temporary solution, like Ribbon Workbench) |

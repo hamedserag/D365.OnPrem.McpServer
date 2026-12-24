@@ -27,6 +27,7 @@ Workflow tips:
 - Curated tools cover common customization tasks (solutions, publishers, entities, attributes, relationships, option sets, forms, views, web resources, publish, import/export, dependencies).
 - ANY other SDK message (about 390, e.g. InsertStatusValue, CreateEntityKey, RetrieveEntityChanges, AddPrivilegesRole, custom actions) can be run with execute_sdk_message.
   Use list_sdk_messages to discover and describe_sdk_message to get the exact parameter JSON shape BEFORE calling execute_sdk_message; use describe_sdk_type for nested types.
+- Custom APIs: list_custom_apis, get_custom_api, create_custom_api, update_custom_api, delete_custom_api.
 - Metadata changes are not visible in the UI until published: use publish_customizations (preferred, per entity) or publish_all_customizations.
 - Always pass solutionUniqueName (or rely on the configured default solution) so new components land in the right unmanaged solution.
 - Schema names must include the publisher prefix (see list_publishers).
