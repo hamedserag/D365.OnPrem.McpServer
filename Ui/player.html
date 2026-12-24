@@ -37,7 +37,7 @@ textarea{width:100%;resize:vertical}
 <main>
   <div id="empty" class="empty">Pick a test case on the left.</div>
   <div id="view" class="hidden" style="display:flex;flex-direction:column;gap:8px">
-    <div class="row"><h2 id="title"></h2><span id="status"></span><span class="grow"></span><select id="runs" title="Earlier runs of this case"></select><button id="link">Copy link</button><button id="del">Delete run</button></div>
+    <div class="row"><h2 id="title"></h2><span id="status"></span><span class="grow"></span><select id="runs" title="Earlier runs of this case"></select><button id="link">Copy link</button><button id="gif">Download GIF</button><button id="del">Delete run</button></div>
     <div class="stage" id="stage"><div class="world" id="world"></div></div>
     <div class="bar"><i id="progress"></i></div>
     <div class="cap" id="cap"></div>
@@ -157,6 +157,10 @@ if(prefs.speed!=null)$("#speed").value=prefs.speed;
 $("#speed").oninput=()=>{prefs.speed=+$("#speed").value;keep();$("#speedName").textContent=SPEEDS[prefs.speed][0]};$("#speedName").textContent=SPEEDS[+$("#speed").value][0];
 $("#runs").onchange=e=>open(e.target.value,1);
 $("#link").onclick=async()=>{try{await navigator.clipboard.writeText(location.href);$("#link").textContent="Copied"}catch{prompt("Copy this link",location.href)}setTimeout(()=>$("#link").textContent="Copy link",1500)};
+$("#gif").onclick=async()=>{if(!run)return;const b=$("#gif");b.disabled=true;b.textContent="Making GIF…";
+  try{const r=await fetch("/api/run-gif?id="+run.id,{headers:{"X-Manager-Token":token}});if(!r.ok)throw new Error((await r.json()).error||r.status);
+    const a=el("a",{href:URL.createObjectURL(await r.blob()),download:(run.suite+" - "+run.case+" - "+run.id).replace(/[^\p{L}\p{N} ._-]/gu,"")+".gif"});document.body.append(a);a.click();a.remove()}
+  catch(e){alert("Could not make the GIF: "+e.message)}finally{b.disabled=false;b.textContent="Download GIF"}};
 $("#del").onclick=async()=>{if(!run||!confirm("Delete this run and its pictures?"))return;stop();await api("DELETE","/api/runs",{id:run.id});run=null;$("#view").classList.add("hidden");$("#side").classList.add("hidden");$("#empty").classList.remove("hidden");refresh()};
 $("#q").oninput=tree;
 document.addEventListener("keydown",e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const k=e.key;

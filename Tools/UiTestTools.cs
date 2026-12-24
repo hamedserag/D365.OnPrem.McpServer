@@ -89,6 +89,18 @@ namespace D365.OnPrem.McpServer.Tools
             return new JObject { ["Player"] = _manager.PlayerUrl(), ["Runs"] = new JArray(runs) };
         });
 
+        [McpServerTool(Name = "export_ui_run", Idempotent = true)]
+        [Description("Export a recorded UI test run as an animated GIF (markers, captions, pass/fail) and return the file path. " +
+                     "When the user wants it on an Azure DevOps bug, pass that path to create_work_item_attachment. The pictures show real record data.")]
+        public string ExportUiRun(
+            [Description("Run id from run_ui_test or list_ui_runs.")] string runId,
+            [Description("Seconds each step stays on screen (0.5 to 10).")] double secondsPerStep = 2,
+            [Description("Picture width in pixels (640 to 1600). Lower it if the file is too large to attach.")] int width = 1280) => Run(() =>
+        {
+            var path = GifExport.Write(_runs, runId?.Trim(), width, secondsPerStep);
+            return new JObject { ["Gif"] = path, ["SizeKB"] = new FileInfo(path).Length / 1024 };
+        });
+
         [McpServerTool(Name = "run_ui_test", Destructive = true)]
         [Description("Run UI tests of CRM forms in Microsoft Edge on this computer, signed in with the active profile, and return pass/fail per step. " +
                      "Every run is recorded for the test player (Player link in the result) unless record=false. Pass 'test' to run new steps (with 'name' and save=true to keep them), " +

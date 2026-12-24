@@ -164,11 +164,12 @@ namespace D365.OnPrem.McpServer.Ui
                     return;
                 }
 
-                if (req.HttpMethod == "GET" && path == "/api/run-image")
+                if (req.HttpMethod == "GET" && (path == "/api/run-image" || path == "/api/run-gif"))
                 {
-                    var picture = _runs.Image(req.QueryString["id"], req.QueryString["file"]);
+                    var gif = path == "/api/run-gif";
+                    var picture = gif ? File.ReadAllBytes(GifExport.Write(_runs, req.QueryString["id"])) : _runs.Image(req.QueryString["id"], req.QueryString["file"]);
                     res.StatusCode = 200;
-                    res.ContentType = "image/png";
+                    res.ContentType = gif ? "image/gif" : "image/png";
                     res.ContentLength64 = picture.Length;
                     res.OutputStream.Write(picture, 0, picture.Length);
                     res.OutputStream.Close();

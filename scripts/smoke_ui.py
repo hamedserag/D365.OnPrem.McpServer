@@ -70,6 +70,10 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def call(arguments, extra=None):
+    return call_tool("run_ui_test", arguments, extra)
+
+
+def call_tool(name, arguments, extra=None):
     env = dict(os.environ, D365_MANAGER_DISABLED="true", D365_SETTINGS_DIR=work, D365_OUTPUT_DIR=work,
                D365_URL="https://org.fake.test:%d" % PORT, D365_AUTH_TYPE="IFD", D365_USERNAME="DOM\\user",
                D365_PASSWORD=PASSWORD, D365_IGNORE_SSL_ERRORS="true", NO_PROXY="*")
@@ -95,7 +99,7 @@ def call(arguments, extra=None):
         send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "1"}}})
         read(1)
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_ui_test", "arguments": arguments}})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
         result = read(2)["result"]
         return result.get("isError", False), result["content"][0]["text"]
     finally:
@@ -164,6 +168,9 @@ try:
     result = json.loads(text)
     check("two users in one test", not error and result["Passed"], text)
     check("each user signs in once, in turn", [l["UserName"] for l in logins] == ["DOM\\agent", "DOM\\user"], str(logins))
+    error, exported = call_tool("export_ui_run", {"runId": result["Run"], "secondsPerStep": 1})
+    path = json.loads(exported)["Gif"] if not error else ""
+    check("export_ui_run writes a GIF", os.path.exists(path) and open(path, "rb").read(6) == b"GIF89a", exported)
     check("run names the user", [s for s in runs() if s["id"] == result["Run"]][0]["steps"][1]["user"] == "agent", text)
     check("test passwords not in result", "agent-pass" not in text, "leaked")
     error, text = call({"test": {"steps": [{"as": {"user": "nobody"}}]}})
@@ -196,6 +203,8 @@ try:
     check("player lists runs and cases", "<title>D365 Test Player" in web("/player?t=" + token).decode()
           and any(t["case"] == "smoke" for t in listing["tests"]), json.dumps(listing)[:500])
     check("player serves a picture", web("/api/run-image?id=%s&file=%s" % (newest["id"], one["steps"][0]["after"]))[:4] == b"\x89PNG", "")
+    gif = web("/api/run-gif?id=" + newest["id"])
+    check("player downloads a GIF", gif[:6] == b"GIF89a" and gif[-1:] == b";" and len(gif) > 5000, "%d bytes" % len(gif))
     web("/api/run-review", {"id": newest["id"], "step": 1, "verdict": "wrong", "comment": "check this"})
     check("review is kept", json.loads(web("/api/run?id=" + newest["id"]))["steps"][0]["review"]["comment"] == "check this", "")
     for label, path, key in (("no token", "/api/runs", "x"), ("path traversal", "/api/run-image?id=..&file=settings.json", token)):

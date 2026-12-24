@@ -29,7 +29,7 @@ Workflow tips:
   Use list_sdk_messages to discover and describe_sdk_message to get the exact parameter JSON shape BEFORE calling execute_sdk_message; use describe_sdk_type for nested types.
 - Custom APIs: list_custom_apis, get_custom_api, create_custom_api, update_custom_api, delete_custom_api.
 - odata_request calls the Web API directly (GET always; other methods on writable profiles). Prefer query_records and the record tools for ordinary data work.
-- UI behaviour (form scripts, buttons) is tested with run_ui_test; save tests worth repeating and rerun them by name. Runs are recorded for the test player: give the user the Player link, group cases into suites, and use list_ui_runs to link an exact step and to read their review comments. Needs a writable profile.
+- UI behaviour (form scripts, buttons) is tested with run_ui_test; save tests worth repeating and rerun them by name. Runs are recorded for the test player: give the user the Player link, group cases into suites, and use list_ui_runs to link an exact step and to read their review comments. After fixing a bug that shows in the UI, test it with run_ui_test; to put the evidence on an Azure DevOps bug the user names, export_ui_run and attach the GIF. Needs a writable profile.
 - To test a process between people, use the profile's test users: list_test_users, set_test_user_roles, then run_ui_test with {""as"":{""user"":""agent""}} steps. Offer restore_test_user_roles afterwards.
 - Metadata changes are not visible in the UI until published: use publish_customizations (preferred, per entity) or publish_all_customizations.
 - Always pass solutionUniqueName (or rely on the configured default solution) so new components land in the right unmanaged solution.
