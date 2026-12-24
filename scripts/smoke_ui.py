@@ -53,7 +53,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers["Host"].startswith("org."):
             return self.reply(302, headers={"Location": "/main.aspx", "Set-Cookie": "session=good; path=/; secure"})
         logins.append(fields)
-        if (fields.get("UserName"), fields.get("Password")) not in (("DOM\\user", PASSWORD), ("DOM\\agent", "agent-pass 1"), ("DOM\\user", "admin-pass 2")):
+        if (fields.get("UserName"), fields.get("Password")) not in (("DOM\\user", PASSWORD), ("DOM\\agent", "agent-pass-1"), ("DOM\\user", "admin-pass-2")):
             return self.reply(200, '<span id="errorText">Incorrect user ID or password.</span><form><input name="UserName"/><input type="password"/></form>')
         self.reply(302, headers={"Location": "/adfs/ls/?wa=wsignin1.0", "Set-Cookie": "token=good; path=/; secure"})
 
@@ -143,9 +143,10 @@ check("read-only refuses", error and "read-only" in text, text)
 json.dump({"ActiveProfile": "ci", "Profiles": [{"Name": "ci", "Url": "https://org.fake.test:%d" % PORT, "AuthType": "IFD", "Username": "DOM\\user",
            "ReadOnly": False, "IgnoreSslErrors": True, "TestUsers": [{"Key": "agent", "Domain": "DOM", "Username": "agent"}]}]},
           open(os.path.join(work, "settings.json"), "w"))
-targets = {"D365McpServer:ci": ("DOM\\user", "admin-pass 2"), "D365McpServer:ci:test:agent": ("DOM\\agent", "agent-pass 1")}
+targets = {"D365McpServer:ci": ("DOM\\user", "admin-pass-2"), "D365McpServer:ci:test:agent": ("DOM\\agent", "agent-pass-1")}
 for target, (user, secret) in targets.items():
-    subprocess.check_call(["cmdkey", "/generic:" + target, "/user:" + user, "/pass:" + secret], stdout=subprocess.DEVNULL)
+    done = subprocess.run(["cmdkey", "/generic:" + target, "/user:" + user, "/pass:" + secret], capture_output=True, text=True)
+    check("credential saved " + target, done.returncode == 0, done.stdout + done.stderr)
 try:
     del logins[:]
     error, text = call({"record": True, "test": {"steps": [
