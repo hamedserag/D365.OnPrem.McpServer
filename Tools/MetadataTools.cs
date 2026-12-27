@@ -395,12 +395,15 @@ namespace D365.OnPrem.McpServer.Tools
             return set;
         }
 
+        // StringFormatName.Text and its siblings are StringFormatName values, not strings; read the text they carry.
+        private static string FormatText(object value) => value is StringFormatName f ? f.Value : value?.ToString();
+
         private static string StringFormat(string name)
         {
             var member = typeof(StringFormatName).GetField(name, BindingFlags.Public | BindingFlags.Static | BindingFlags.IgnoreCase);
-            if (member != null) return (string)member.GetValue(null);
+            if (member != null) return FormatText(member.GetValue(null));
             var prop = typeof(StringFormatName).GetProperty(name, BindingFlags.Public | BindingFlags.Static | BindingFlags.IgnoreCase);
-            if (prop != null) return prop.GetValue(null)?.ToString();
+            if (prop != null) return FormatText(prop.GetValue(null));
             throw new ArgumentException($"Unknown string format '{name}'.");
         }
 
