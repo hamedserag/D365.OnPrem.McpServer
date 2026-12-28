@@ -43,7 +43,8 @@ namespace D365.OnPrem.McpServer.Tools
                 var wrapped = Conn.Wrap(ex is System.Reflection.TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : ex);
                 var warnings = Conn.Backups?.DrainWarnings();
                 var suffix = warnings != null && warnings.Count > 0 ? " Warnings: " + string.Join(" ", warnings) : string.Empty;
-                throw new McpException(Conn.Scrub(wrapped.Message) + suffix, wrapped);
+                var message = Conn.Scrub(wrapped.Message);
+                throw new McpException((ColumnHint.Explain(Conn, message) ?? message) + suffix, wrapped);
             }
         }
 

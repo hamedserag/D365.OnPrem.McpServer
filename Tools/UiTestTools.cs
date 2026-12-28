@@ -196,12 +196,54 @@ namespace D365.OnPrem.McpServer.Tools
 
         private string TestFile(string name, bool mustExist)
         {
-            var clean = name.Trim();
-            if (!Regex.IsMatch(clean, @"^[A-Za-z0-9 _.\-]{1,80}$") || clean.StartsWith("."))
-                throw new ArgumentException("A test name may use letters, digits, spaces, '.', '-' and '_' (80 at most).");
+            var clean = CleanName(name);
             var file = Path.Combine(Folder, clean + ".json");
             if (mustExist && !File.Exists(file)) throw new ArgumentException($"There is no saved UI test '{clean}'.");
             return file;
+        }
+
+        /// <summary>
+        /// A safe file name for a test: characters other than letters, digits, spaces, '.', '-' and '_' become '-',
+        /// at most 80 long. The same name always maps to the same file, so saving and rerunning agree.
+        /// </summary>
+        internal static string CleanName(string name)
+        {
+            var clean = Regex.Replace((name ?? string.Empty).Trim(), @"[^A-Za-z0-9 _.\-]+", "-");
+            clean = Regex.Replace(clean, "-{2,}", "-").Trim(' ', '.', '-');
+            if (clean.Length > 80) clean = clean.Substring(0, 80).TrimEnd(' ', '.', '-');
+            if (clean.Length == 0) throw new ArgumentException("Give the test a name with at least one letter or digit.");
+            return clean;
+        }
+
+        /// <summary>
+        /// A smaller copy of a failure screenshot (JPEG, at most 1000 px wide) next to the full one. A model reading it
+        /// pays for far fewer image tokens, and the full PNG stays for people.
+        /// </summary>
+        private static string Small(string png)
+        {
+            try
+            {
+                using (var full = System.Drawing.Image.FromFile(png))
+                {
+                    var scale = Math.Min(1.0, 1000.0 / full.Width);
+                    var w = (int)(full.Width * scale); var h = (int)(full.Height * scale);
+                    var path = Path.ChangeExtension(png, ".small.jpg");
+                    using (var bmp = new System.Drawing.Bitmap(w, h))
+                    using (var g = System.Drawing.Graphics.FromImage(bmp))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(full, 0, 0, w, h);
+                        var jpeg = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+                        using (var p = new System.Drawing.Imaging.EncoderParameters(1))
+                        {
+                            p.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 70L);
+                            bmp.Save(path, jpeg, p);
+                        }
+                    }
+                    return path;
+                }
+            }
+            catch { return null; }
         }
 
         private static List<(string Action, JObject Args)> Validate(JObject definition)
@@ -332,8 +374,9 @@ namespace D365.OnPrem.McpServer.Tools
             if (error != null)
             {
                 result["Error"] = error;
-                result["Screenshot"] = screenshot;
-                result["Steps"] = results;
+                // The small copy is what to look at; the full PNG is kept for people and for bug attachments.
+                if (screenshot != null) { result["Screenshot"] = Small(screenshot) ?? screenshot; result["FullScreenshot"] = screenshot; }
+                result["FailedStep"] = results.Count + 1;
             }
             if (pageErrors.Count > 0) result["PageErrors"] = new JArray(pageErrors.Select(Clean));
             return result;

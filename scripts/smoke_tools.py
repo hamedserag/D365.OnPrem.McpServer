@@ -54,6 +54,8 @@ assert {"list_ui_tests", "list_ui_runs", "list_test_users"} <= {t["name"] for t 
 assert {"set_test_user_roles", "restore_test_user_roles"} <= set(names) - {t["name"] for t in readonly}
 assert {"odata_request", "create_custom_api", "get_custom_api"} <= set(names), "new tools are not published"
 assert not {"odata_request", "create_custom_api", "create_entity", "delete_record", "update_record", "import_solution"} & {t["name"] for t in readonly}
+bugfix = {t["name"] for t in tools("bugfix")}
+assert {"run_ui_test", "query_records", "update_record", "create_attribute", "upsert_web_resource"} <= bugfix and 40 <= len(bugfix) < len(names), f"bugfix preset: {len(bugfix)} tools"
 minus = {t["name"] for t in tools("lite,-get_choices")}
 assert minus == LITE - {"get_choices"}, "removal with '-' failed"
-print(f"PASS all={len(names)} lite={len(lite)} readonly={len(readonly)}")
+print(f"PASS all={len(names)} lite={len(lite)} readonly={len(readonly)} bugfix={len(bugfix)}")

@@ -14,6 +14,7 @@ namespace D365.OnPrem.McpServer.Tools
     ///   all       every tool (the default when D365_TOOLS is unset)
     ///   readonly  every tool annotated read-only
     ///   lite      a short read-only set for exploring an organization (~25 tools)
+    ///   bugfix    fixing CRM bugs: records, forms, views, scripts, plug-ins, columns and UI tests (~55 tools)
     ///   lite,run_report,-get_choices   presets and names combine
     /// Unknown names are reported on stderr and ignored. Filtering only hides tools; it grants nothing.
     /// </summary>
@@ -26,6 +27,23 @@ namespace D365.OnPrem.McpServer.Tools
             "list_web_resources", "get_web_resource", "list_workflows", "get_workflow", "list_plugin_assemblies",
             "list_plugin_steps", "query_records", "retrieve_record", "get_dependencies", "describe_data_model",
             "get_choices", "analyze_webresource", "explain_user_access"
+        };
+
+        // Fixing CRM bugs: read and change records, forms, views, web resources, plug-ins and columns, then prove the fix
+        // with a UI test. Chosen from the tools a long bug-fixing session actually called; about a third of the full set.
+        public static readonly string[] BugFix =
+        {
+            "connection_info", "query_records", "retrieve_record", "create_record", "update_record", "run_report",
+            "execute_sdk_message", "describe_sdk_message", "odata_request",
+            "get_entity", "get_attribute", "create_attribute", "update_attribute", "get_choices", "get_option_set",
+            "insert_option_value", "update_option_value", "find_missing_labels",
+            "list_forms", "get_form_xml", "update_form", "list_views", "get_view", "update_view",
+            "list_web_resources", "get_web_resource", "upsert_web_resource", "get_ribbon_diff", "set_ribbon_diff",
+            "list_plugin_assemblies", "list_plugin_steps", "register_assembly", "register_step", "update_step", "register_image", "set_step_state",
+            "list_workflows", "get_workflow", "set_workflow_state", "publish_customizations", "get_dependencies",
+            "backup_solution", "list_backups", "restore_backup", "set_backup_decision", "explain_user_access",
+            "run_ui_test", "list_ui_tests", "list_ui_runs", "export_ui_run", "list_test_users", "set_test_user_roles", "restore_test_user_roles",
+            "list_apps", "get_sitemap", "open_manager"
         };
 
         public void PostConfigure(string name, McpServerOptions options)
@@ -49,6 +67,7 @@ namespace D365.OnPrem.McpServer.Tools
                     case "all": names = byName.Keys; break;
                     case "readonly": names = all.Where(t => t.ProtocolTool.Annotations?.ReadOnlyHint == true).Select(t => t.ProtocolTool.Name); break;
                     case "lite": names = Lite; break;
+                    case "bugfix": names = BugFix; break;
                     default: names = new[] { item }; break;
                 }
                 foreach (var n in names)
