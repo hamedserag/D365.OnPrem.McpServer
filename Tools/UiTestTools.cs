@@ -36,6 +36,10 @@ namespace D365.OnPrem.McpServer.Tools
             "{\"waitFor\":{target,\"state\":\"visible|hidden\"}}. A target is one of \"label\" (the field's label), \"text\", \"role\"+\"name\" (button, link, textbox, " +
             "combobox, checkbox, tab...), \"placeholder\" or \"selector\" (CSS), plus \"frame\" (iframe name, id or part of its address, e.g. the web resource name) to look " +
             "only inside that frame; click takes the same targets. Prefer label, role or text over CSS so tests survive markup changes. " +
+            "{\"evaluate\":{\"script\":\"return Xrm.Page.getAttribute('name').getValue()\",\"frame\":\"optional\",\"equals\":optional,\"contains\":\"optional\",\"saveAs\":\"optional\"}} runs " +
+            "JavaScript as the signed-in user (in the open form if any, so Xrm works; await is allowed; __saved is the last saved record id); its result is in Values, " +
+            "and {{name}} in later steps is replaced by a value kept with saveAs. {\"manual\":{\"instruction\":\"what the tester does\",\"timeoutMinutes\":10}} shows a bar in the " +
+            "browser (needs show=true) and waits for the tester to press Done or It did not work. " +
             "{\"as\":{\"user\":\"agent\"}} switches to a test user of the profile (\"admin\" is the profile's own account), each in its own browser session. " +
             "{\"open\":{\"entity\":\"incident\",\"id\":\"$saved\"}} opens the last saved record, so another user can take it over. " +
             "Expectations are retried for a few seconds, so form scripts have time to run.";
@@ -43,7 +47,7 @@ namespace D365.OnPrem.McpServer.Tools
         private static readonly string[] Actions =
         {
             "as", "open", "set", "expectValue", "expectVisible", "expectRequired", "expectDisabled", "expectNotification", "click", "save", "expectText", "wait",
-            "navigate", "type", "press", "select", "check", "hover", "expectElement", "waitFor"
+            "navigate", "type", "press", "select", "check", "hover", "expectElement", "waitFor", "evaluate", "manual"
         };
 
         private static readonly object SignInSync = new object();
@@ -165,6 +169,138 @@ namespace D365.OnPrem.McpServer.Tools
             return RunOne(name, definition, show, timeout, record);
         });
 
+        // ---------- live session: Claude drives Edge step by step ----------
+
+        private static readonly System.Threading.SemaphoreSlim LiveLock = new System.Threading.SemaphoreSlim(1, 1);
+        private static UiBrowser _live;
+        private static string _liveProfile;
+        private static DateTime _liveUsed;
+        private static readonly JArray LiveSteps = new JArray();
+        private static readonly System.Threading.Timer LiveReaper = new System.Threading.Timer(_ => CloseIdle(), null, 60000, 60000);
+        private const int LiveIdleMinutes = 20;
+
+        private static void CloseIdle()
+        {
+            if (_live == null || DateTime.UtcNow - _liveUsed < TimeSpan.FromMinutes(LiveIdleMinutes) || !LiveLock.Wait(0)) return;
+            try { _live?.DisposeAsync().AsTask().GetAwaiter().GetResult(); _live = null; Trace("live session closed after " + LiveIdleMinutes + " idle minutes"); }
+            catch { _live = null; }
+            finally { LiveLock.Release(); }
+        }
+
+        [McpServerTool(Name = "ui_session", Destructive = true)]
+        [Description("Drive Microsoft Edge live, signed in to CRM with the active profile (or its test users), one or a few steps at a time, and see the page after each call. " +
+                     "Use it to explore a screen before writing a test, to try a fix, or to hand a step to the tester with a manual step. " +
+                     "action: start (opens Edge; show=true by default) | do (runs 'steps', same step types as run_ui_test, then returns the page) | look (returns the page only) | " +
+                     "save (keeps the steps that passed so far as a test case under 'name', optional 'suite') | end (closes Edge). " +
+                     "'look' chooses what comes back: outline (default: the page's accessibility tree as text, cheap), screenshot (a small JPEG file path) or none. " +
+                     "One session at a time; it closes after 20 idle minutes. Needs a writable profile; records changed through the UI are not backed up.")]
+        public string UiSession(
+            [Description("start, do, look, save or end.")] string action,
+            [Description("For do: an array of steps, e.g. [{\"navigate\":{\"webResource\":\"new_/page.html\"}},{\"click\":{\"text\":\"Next\"}}].")] JsonElement? steps = null,
+            [Description("What to return about the page: outline, screenshot or none.")] string look = "outline",
+            [Description("For start: show the browser window (default true; manual steps need it).")] bool show = true,
+            [Description("For save: the test case name.")] string name = null,
+            [Description("For save: the suite.")] string suite = null,
+            [Description("For an outline: only this frame (name, id or part of its address).")] string frame = null,
+            [Description("Seconds to wait for each page or expectation (default 30).")] int timeoutSeconds = 30) => Write("ui_session", () =>
+        {
+            var timeout = Math.Max(5, Math.Min(120, timeoutSeconds)) * 1000;
+            var verb = (action ?? "").Trim().ToLowerInvariant();
+            if (!LiveLock.Wait(TimeSpan.FromMinutes(2))) throw new InvalidOperationException("The live session is busy with another call.");
+            try
+            {
+                var settings = Conn.Settings;
+                if (verb == "start")
+                {
+                    if (_live != null) _live.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    _live = UiBrowser.Start(show).GetAwaiter().GetResult();
+                    _liveProfile = settings.ProfileName;
+                    _liveUsed = DateTime.UtcNow;
+                    LiveSteps.Clear();
+                    return new JObject { ["Started"] = true, ["Profile"] = settings.ProfileName, ["Next"] = "Call action=do with steps; the first step signs in (open, navigate or as)." };
+                }
+                if (verb == "end")
+                {
+                    var had = _live != null;
+                    if (had) _live.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                    _live = null;
+                    return new JObject { ["Ended"] = had, ["StepsKept"] = LiveSteps.Count };
+                }
+                if (_live == null) throw new InvalidOperationException("No live session. Call ui_session with action=start first.");
+                if (!string.Equals(_liveProfile, settings.ProfileName, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"The live session was started on profile '{_liveProfile}'. End it and start again on this profile.");
+                _liveUsed = DateTime.UtcNow;
+                switch (verb)
+                {
+                    case "do":
+                    {
+                        var arr = JsonArg.ToToken(steps) as JArray ?? throw new ArgumentException("'steps' must be an array of steps.");
+                        var definition = new JObject { ["steps"] = arr };
+                        var list = Validate(definition);
+                        var result = Execute(settings, TestUsers(settings, list), null, list, _live.Show, timeout, null, _live).GetAwaiter().GetResult();
+                        foreach (var step in arr.Take((int)result["StepsRun"])) LiveSteps.Add(step.DeepClone());
+                        result["SessionSteps"] = LiveSteps.Count;
+                        result["Page"] = Look(look, frame).GetAwaiter().GetResult();
+                        return result;
+                    }
+                    case "look":
+                        return Look(look, frame).GetAwaiter().GetResult();
+                    case "save":
+                    {
+                        if (LiveSteps.Count == 0) throw new InvalidOperationException("No steps have passed in this session yet.");
+                        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("'name' is required to save the steps.");
+                        var definition = new JObject { ["steps"] = LiveSteps.DeepClone() };
+                        if (!string.IsNullOrWhiteSpace(suite)) definition["suite"] = suite.Trim();
+                        Directory.CreateDirectory(Folder);
+                        File.WriteAllText(TestFile(name, mustExist: false), definition.ToString());
+                        return new JObject { ["Saved"] = name.Trim(), ["Steps"] = LiveSteps.Count, ["Rerun"] = "run_ui_test with name=" + name.Trim() };
+                    }
+                    default:
+                        throw new ArgumentException("action must be start, do, look, save or end.");
+                }
+            }
+            finally { LiveLock.Release(); }
+        });
+
+        private const int OutlineChars = 8000;
+
+        // What Claude sees of the page: the accessibility tree as text (cheap) or a small screenshot.
+        private async Task<JToken> Look(string look, string frame)
+        {
+            var page = _live?.Current;
+            if (page == null) return new JValue("No page yet: run a step that opens one (open, navigate).");
+            var mode = (look ?? "outline").Trim().ToLowerInvariant();
+            if (mode == "none") return new JObject { ["Url"] = page.Url };
+            if (mode == "screenshot")
+            {
+                var png = Path.Combine(Conn.OutputDirectory, $"live-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N").Substring(0, 4)}.png");
+                await page.ScreenshotAsync(new PageScreenshotOptions { Path = png });
+                return new JObject { ["Url"] = page.Url, ["Screenshot"] = Small(png) ?? png };
+            }
+            var parts = new List<string>();
+            var frames = string.IsNullOrWhiteSpace(frame) ? page.Frames : Frames(page, new JObject { ["frame"] = frame });
+            foreach (var f in frames)
+            {
+                if (f.IsDetached || f.Url == "about:blank") continue;
+                try
+                {
+                    var tree = await f.Locator("body").AriaSnapshotAsync(new LocatorAriaSnapshotOptions { Timeout = 5000 });
+                    if (string.IsNullOrWhiteSpace(tree)) continue;
+                    var label = f == page.MainFrame ? "page" : "frame " + (string.IsNullOrEmpty(f.Name) ? Short(f.Url) : f.Name);
+                    parts.Add("## " + label + "\n" + tree.Trim());
+                }
+                catch (PlaywrightException) { }
+            }
+            var text = string.Join("\n", parts);
+            var cut = text.Length > OutlineChars;
+            return new JObject
+            {
+                ["Url"] = page.Url, ["Title"] = await page.TitleAsync(),
+                ["Outline"] = cut ? text.Substring(0, OutlineChars) : text,
+                ["Note"] = cut ? "Outline cut at " + OutlineChars + " characters; pass 'frame' to see one frame." : null
+            };
+        }
+
         private JObject RunOne(string name, JObject definition, bool show, int timeout, bool record)
         {
             var steps = Validate(definition);
@@ -214,6 +350,44 @@ namespace D365.OnPrem.McpServer.Tools
         {
             public IPage Page;
             public bool SignedIn;
+        }
+
+        /// <summary>Edge and its signed-in pages: for one run, or kept open between calls by a live session.</summary>
+        private sealed class UiBrowser : IAsyncDisposable
+        {
+            public IPlaywright Playwright;
+            public IBrowser Edge;
+            public bool Show;
+            public readonly Dictionary<string, Session> Sessions = new Dictionary<string, Session>(StringComparer.OrdinalIgnoreCase);
+            public readonly Dictionary<string, JToken> Values = new Dictionary<string, JToken>(StringComparer.OrdinalIgnoreCase);
+            public readonly List<string> PageErrors = new List<string>();
+            public string Who = "admin";
+            public string RecordId;
+
+            public static async Task<UiBrowser> Start(bool show)
+            {
+                Trace("starting Playwright (console input code page " + Console.InputEncoding.CodePage + ")");
+                // .NET Framework prefixes a redirected child's input with the console encoding's byte order mark,
+                // which corrupts the Playwright driver protocol and hangs it. Use UTF-8 without one.
+                try { if (Console.InputEncoding.GetPreamble().Length > 0) Console.InputEncoding = new System.Text.UTF8Encoding(false); }
+                catch (IOException) { /* no console */ }
+                var starting = Microsoft.Playwright.Playwright.CreateAsync();
+                if (await Task.WhenAny(starting, Task.Delay(30000)) != starting)
+                    throw new TimeoutException("The browser driver did not start within 30 seconds.");
+                var b = new UiBrowser { Playwright = await starting, Show = show };
+                try { b.Edge = await b.Playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Channel = "msedge", Headless = !show }); }
+                catch { b.Playwright.Dispose(); throw; }
+                Trace("Edge " + b.Edge.Version + " started");
+                return b;
+            }
+
+            public IPage Current => Sessions.TryGetValue(Who, out var s) ? s.Page : null;
+
+            public async ValueTask DisposeAsync()
+            {
+                try { if (Edge != null) await Edge.CloseAsync(); } catch (PlaywrightException) { }
+                Playwright?.Dispose();
+            }
         }
 
         // ---------- definition ----------
@@ -286,15 +460,15 @@ namespace D365.OnPrem.McpServer.Tools
 
         // ---------- run ----------
 
-        private async Task<JObject> Execute(CrmSettings settings, Dictionary<string, CrmSettings> users, string appId, List<(string Action, JObject Args)> steps, bool show, int timeout, UiRecorder recorder)
+        private async Task<JObject> Execute(CrmSettings settings, Dictionary<string, CrmSettings> users, string appId, List<(string Action, JObject Args)> steps, bool show, int timeout, UiRecorder recorder, UiBrowser live = null)
         {
             if (!Uri.TryCreate(settings.Url?.Trim(), UriKind.Absolute, out var url)) throw new InvalidOperationException("UI tests need a profile with an organization URL.");
             var organization = new Uri(url.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/");
             var claims = !string.Equals(string.IsNullOrWhiteSpace(settings.AuthType) ? "AD" : settings.AuthType.Trim(), "AD", StringComparison.OrdinalIgnoreCase);
 
             var results = new JArray();
-            var pageErrors = new List<string>();
-            string error = null, screenshot = null, recordId = null;
+            var values = new JObject();
+            string error = null, screenshot = null;
             string Clean(string text)
             {
                 foreach (var u in users.Values)
@@ -302,20 +476,15 @@ namespace D365.OnPrem.McpServer.Tools
                 return text;
             }
 
-            Trace("starting Playwright (console input code page " + Console.InputEncoding.CodePage + ")");
-            // .NET Framework prefixes a redirected child's input with the console encoding's byte order mark,
-            // which corrupts the Playwright driver protocol and hangs it. Use UTF-8 without one.
-            try { if (Console.InputEncoding.GetPreamble().Length > 0) Console.InputEncoding = new System.Text.UTF8Encoding(false); }
-            catch (IOException) { /* no console */ }
-            var starting = Playwright.CreateAsync();
-            if (await Task.WhenAny(starting, Task.Delay(30000)) != starting)
-                throw new TimeoutException("The browser driver did not start within 30 seconds.");
-            using (var playwright = await starting)
-            await using (var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Channel = "msedge", Headless = !show }))
+            // One browser per run, or the live session's browser, which stays open between calls (ui_session).
+            var h = live ?? await UiBrowser.Start(show);
+            var pageErrors = h.PageErrors;
+            lock (pageErrors) pageErrors.Clear();
+            var recordId = h.RecordId;
+            try
             {
-                Trace("Edge " + browser.Version + " started");
-                var sessions = new Dictionary<string, Session>(StringComparer.OrdinalIgnoreCase);
-                var who = "admin";
+                var sessions = h.Sessions;
+                var who = h.Who;
                 IPage page = null;
                 var current = "sign-in";
                 var number = 0;
@@ -330,7 +499,7 @@ namespace D365.OnPrem.McpServer.Tools
                             sessions[key] = session = new Session();
                             var user = users[key];
                             signingIn = true;
-                            session.Page = page = await NewPage(browser, user, organization, claims, timeout, pageErrors, key == "admin" ? null : key, out var signInHost);
+                            session.Page = page = await NewPage(h.Edge, user, organization, claims, timeout, pageErrors, key == "admin" ? null : key, out var signInHost);
                             await page.GotoAsync(Address(organization, appId, null));
                             Trace("at " + new Uri(page.Url).Host);
                             if (claims) await SignIn(page, user, organization, signInHost, timeout);
@@ -345,7 +514,8 @@ namespace D365.OnPrem.McpServer.Tools
                         var (action, args) = steps[i];
                         current = $"step {i + 1} ({action})";
                         number = i + 1;
-                        if (action == "as") who = Required(args, "user").Trim();
+                        if (action == "as") h.Who = who = Required(args, "user").Trim();
+                        args = Fill(args, h.Values);
                         Trace(current);
                         page = await As(who);
                         recorder?.Begin(number, action, args, who);
@@ -356,8 +526,16 @@ namespace D365.OnPrem.McpServer.Tools
                                 if (recordId == null) throw new InvalidOperationException("No record has been saved yet in this test.");
                                 args = new JObject(args.Properties()) { ["id"] = recordId };
                             }
+                            if (action == "evaluate") args = new JObject(args.Properties()) { ["$saved"] = recordId };
+                            if (action == "manual" && !h.Show) throw new InvalidOperationException("A manual step needs the browser on screen: run with show=true.");
                             var note = await Step(page, organization, appId, action, args, timeout, recorder);
                             if (action == "save") recordId = note;
+                            if (action == "evaluate" || action == "manual")
+                            {
+                                values[(i + 1).ToString()] = Parsed(note);
+                                var name = (string)args["saveAs"];
+                                if (!string.IsNullOrWhiteSpace(name)) h.Values[name.Trim()] = Parsed(note);
+                            }
                         }
                         results.Add(new JObject { ["Step"] = i + 1, ["Action"] = action, ["Passed"] = true });
                         if (recorder != null) await recorder.End(page, null);
@@ -369,6 +547,13 @@ namespace D365.OnPrem.McpServer.Tools
                     var message = string.Join(" ", ex.Message.Split('\n').Take(3)).Trim();
                     error = Clean($"Failed at {current}{(who == "admin" ? "" : " as " + who)}{(signingIn ? " while signing in" : "")}: {message}");
                     Trace(error);
+                    // A live session tries this user's sign-in again next time instead of keeping a half-signed-in page.
+                    if (signingIn && live != null && sessions.TryGetValue(who, out var broken))
+                    {
+                        sessions.Remove(who);
+                        try { await broken.Page.Context.CloseAsync(); } catch (PlaywrightException) { }
+                        h.Who = "admin";
+                    }
                     if (page != null)
                     {
                         try
@@ -386,9 +571,15 @@ namespace D365.OnPrem.McpServer.Tools
                     }
                 }
             }
+            finally
+            {
+                if (live == null) await h.DisposeAsync();
+                else h.RecordId = recordId;
+            }
 
             var result = new JObject { ["Passed"] = error == null, ["StepsRun"] = results.Count, ["StepsTotal"] = steps.Count };
             if (recordId != null) result["SavedRecordId"] = recordId;
+            if (values.Count > 0) result["Values"] = values;
             if (recorder != null)
             {
                 recorder.Save(steps.Count, error);
@@ -582,6 +773,27 @@ namespace D365.OnPrem.McpServer.Tools
                     throw new TimeoutException($"The text '{text}' did not appear.");
                 }
 
+                case "evaluate":
+                {
+                    var script = Required(args, "script");
+                    var frame = await ScriptFrame(page, args);
+                    // Wrapped as an async function: 'return x' gives the value; a bare expression is returned as is.
+                    var bodyText = Regex.IsMatch(script, @"\breturn\b|;") ? script : "return (" + script + ");";
+                    var saved = (string)args["$saved"];
+                    var json2 = await frame.EvaluateAsync<string>(
+                        "async ([__saved]) => { const v = await (async () => {\n" + bodyText + "\n})(); return JSON.stringify(v === undefined ? null : v); }",
+                        new object[] { saved });
+                    var got = Parsed(json2);
+                    if (args["equals"] != null && !JToken.DeepEquals(got, args["equals"]))
+                        throw new InvalidOperationException($"The script returned {got.ToString(Newtonsoft.Json.Formatting.None)}, expected {args["equals"].ToString(Newtonsoft.Json.Formatting.None)}.");
+                    if (args["contains"] != null && got.ToString(Newtonsoft.Json.Formatting.None).IndexOf((string)args["contains"], StringComparison.OrdinalIgnoreCase) < 0)
+                        throw new InvalidOperationException($"The script returned {Cut(got.ToString(Newtonsoft.Json.Formatting.None))}, which does not contain '{(string)args["contains"]}'.");
+                    return json2;
+                }
+
+                case "manual":
+                    return await Manual(page, Required(args, "instruction"), (double?)args["timeoutMinutes"] ?? 10);
+
                 case "click":
                 {
                     var target = await Find(page, args, timeout, "click");
@@ -766,6 +978,79 @@ namespace D365.OnPrem.McpServer.Tools
                     throw new InvalidOperationException($"Expected {json}, but {found}.");
                 }
             }
+        }
+
+        // ---------- scripts, manual steps, values ----------
+
+        private static JToken Parsed(string json)
+        {
+            if (json == null) return JValue.CreateNull();
+            try { return JToken.Parse(json); } catch (Newtonsoft.Json.JsonException) { return new JValue(json); }
+        }
+
+        private static string Cut(string s) => s == null ? null : s.Length > 300 ? s.Substring(0, 300) + "..." : s;
+
+        // {{name}} in a step is replaced by a value an earlier evaluate step kept with saveAs.
+        private static JObject Fill(JObject args, Dictionary<string, JToken> values)
+        {
+            if (values.Count == 0) return args;
+            var text = args.ToString(Newtonsoft.Json.Formatting.None);
+            if (text.IndexOf("{{", StringComparison.Ordinal) < 0) return args;
+            return JObject.Parse(Regex.Replace(text, @"\{\{(\w+)\}\}", m =>
+            {
+                if (!values.TryGetValue(m.Groups[1].Value, out var v)) return m.Value;
+                var plain = v.Type == JTokenType.String ? (string)v : v.ToString(Newtonsoft.Json.Formatting.None);
+                var quoted = Newtonsoft.Json.JsonConvert.ToString(plain);
+                return quoted.Substring(1, quoted.Length - 2);
+            }));
+        }
+
+        // Where a script runs: the named frame, else the open CRM form (so Xrm.Page works), else the page itself.
+        private static async Task<IFrame> ScriptFrame(IPage page, JObject a)
+        {
+            if (!string.IsNullOrWhiteSpace((string)a["frame"]))
+                return Frames(page, a).FirstOrDefault() ?? throw new InvalidOperationException($"No frame matched '{(string)a["frame"]}'.");
+            foreach (var frame in page.Frames.Reverse())
+                try { if (await frame.EvaluateAsync<bool>(FormReady)) return frame; } catch (PlaywrightException) { }
+            return page.MainFrame;
+        }
+
+        // Shows a bar on the page with the instruction and Done / Did not work buttons, and waits for the tester.
+        private const string ManualBar = @"text => {
+            if (window.__mcpManual && document.getElementById('__mcp_manual')) return;
+            window.__mcpManual = window.__mcpManual || { result: null };
+            const bar = document.createElement('div'); bar.id = '__mcp_manual';
+            bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:#12303b;color:#fff;font:15px Segoe UI,sans-serif;padding:12px 16px;display:flex;gap:12px;align-items:center;box-shadow:0 -2px 8px rgba(0,0,0,.3)';
+            const say = document.createElement('div'); say.style.flex = '1'; say.textContent = 'Your turn: ' + text; bar.append(say);
+            const note = document.createElement('input'); note.placeholder = 'Comment (optional)'; note.style.cssText = 'padding:6px;min-width:14rem'; bar.append(note);
+            for (const [label, ok, color] of [['Done, it worked', true, '#0b6e7f'], ['It did not work', false, '#b3261e']]) {
+                const b = document.createElement('button'); b.textContent = label;
+                b.style.cssText = 'padding:8px 14px;border:0;border-radius:6px;color:#fff;cursor:pointer;background:' + color;
+                b.onclick = () => { window.__mcpManual.result = { ok, comment: note.value }; bar.remove(); }; bar.append(b);
+            }
+            document.body.append(bar); }";
+
+        private static async Task<string> Manual(IPage page, string instruction, double minutes)
+        {
+            var until = DateTime.UtcNow.AddMinutes(Math.Max(0.5, Math.Min(60, minutes)));
+            while (DateTime.UtcNow < until)
+            {
+                try
+                {
+                    // The bar is put back if the tester's clicks load another page.
+                    await page.MainFrame.EvaluateAsync(ManualBar, instruction);
+                    var result = await page.MainFrame.EvaluateAsync<string>("() => window.__mcpManual && window.__mcpManual.result ? JSON.stringify(window.__mcpManual.result) : null");
+                    if (result != null)
+                    {
+                        var r = JObject.Parse(result);
+                        if (!(bool)r["ok"]) throw new InvalidOperationException("The tester marked this step as not working" + (string.IsNullOrWhiteSpace((string)r["comment"]) ? "." : ": " + (string)r["comment"]));
+                        return new JObject { ["done"] = true, ["comment"] = r["comment"] }.ToString(Newtonsoft.Json.Formatting.None);
+                    }
+                }
+                catch (PlaywrightException) { /* page navigating */ }
+                await page.WaitForTimeoutAsync(500);
+            }
+            throw new TimeoutException($"No answer from the tester within {minutes} minutes.");
         }
 
         // ---------- finding elements on any page or frame ----------

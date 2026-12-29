@@ -138,6 +138,23 @@ Notes: activating a process compiles its XAML on the server, so `update_workflow
 errors and leave the process as a draft. `get_ribbon_diff` creates and removes a temporary solution, so it needs a
 profile that can write. Sandbox plugins must be strong-named.
 
+## UI testing, live sessions and C# scripts
+
+- **Custom screens** (`run_ui_test` steps): `navigate` opens an HTML web resource or a CRM page of the organization; `type`, `select`,
+  `check`, `hover`, `press`, `click`, `waitFor` and `expectElement` find elements by `label`, `text`, `role`+`name`, `placeholder` or CSS
+  `selector`, and `frame` looks inside one iframe (its name, id or part of its address).
+- **JavaScript**: `{"evaluate":{"script":"return Xrm.Page.getAttribute('name').getValue()","saveAs":"name"}}` runs as the signed-in user
+  (the profile account, or a test user after an `as` step). `equals` / `contains` check the result; `{{name}}` reuses it in later steps.
+- **Manual steps**: `{"manual":{"instruction":"Approve the case"}}` (with `show=true`) shows a bar in Edge and waits for the tester's
+  *Done* or *It did not work*.
+- **Live sessions** (`ui_session`): `start`, then `do` a few steps at a time; each call returns the page as an accessibility outline
+  (or a small screenshot). `save` keeps the passed steps as a test case; `end` closes Edge. Idle sessions close after 20 minutes.
+- **C# scripts** (`run_csharp`): Roslyn runs a script in a separate process with `Service`, `Args`, `Log()` and `Fetch()` (all pages).
+  `dryRun=true` is the default: writes are counted and logged, not sent. Every run keeps `script.csx`, `log.txt` and `changes.jsonl`
+  (each change with the record as it was before) under `%APPDATA%\D365McpServer\scripts`. Real runs need a writable profile.
+- **Tool insights** (`get_tool_insights`): distinct errors per tool with counts, and estimated tokens returned per tool, kept in
+  `insights.json` on this computer.
+
 ## Client setup
 
 ### Claude Code

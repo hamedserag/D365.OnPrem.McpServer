@@ -156,6 +156,8 @@ namespace D365.OnPrem.McpServer.Tools
                 case "expectNotification": return $"Check the message \"{(string)a["contains"]}\" is {((bool?)a["present"] == false ? "not shown" : "shown")}";
                 case "expectText": return $"Check the page shows \"{(string)a["contains"]}\"";
                 case "click": return "Click " + Target(a);
+                case "evaluate": return "Run a script" + ((string)a["saveAs"] != null ? " and keep the result as " + (string)a["saveAs"] : "");
+                case "manual": return "Tester: " + (string)a["instruction"];
                 case "navigate": return "Open " + ((string)a["webResource"] ?? (string)a["url"]);
                 case "type": return $"Type \"{(string)a["value"]}\" in {Target(a)}";
                 case "press": return "Press " + (string)a["key"] + (a["label"] != null || a["selector"] != null || a["text"] != null || a["role"] != null || a["placeholder"] != null ? " in " + Target(a) : "");

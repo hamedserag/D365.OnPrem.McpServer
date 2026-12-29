@@ -26,6 +26,7 @@
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <PackageReference Include="System.Reflection.Metadata" Version="8.0.1" />
     <PackageReference Include="ExcelDataReader" Version="3.7.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="4.12.0" />
     <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
     <!-- Only for SolutionPackager.exe, copied to tools\ below. -->
     <PackageReference Include="Microsoft.CrmSdk.CoreTools" Version="9.1.*" ExcludeAssets="all" GeneratePathProperty="true" />

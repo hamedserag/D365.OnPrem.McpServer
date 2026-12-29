@@ -47,6 +47,8 @@ JSON conventions:
 
         private static async Task<int> Main(string[] args)
         {
+            // run_csharp starts this exe again to run one script in its own process.
+            if (args.Length > 0 && args[0] == "--run-script") return await D365.OnPrem.McpServer.Scripting.ScriptRunner.RunFromCommandLine(args);
             try
             {
                 var builder = Host.CreateApplicationBuilder(args);

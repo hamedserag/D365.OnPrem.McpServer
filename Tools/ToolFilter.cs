@@ -42,7 +42,7 @@ namespace D365.OnPrem.McpServer.Tools
             "list_plugin_assemblies", "list_plugin_steps", "register_assembly", "register_step", "update_step", "register_image", "set_step_state",
             "list_workflows", "get_workflow", "set_workflow_state", "publish_customizations", "get_dependencies",
             "backup_solution", "list_backups", "restore_backup", "set_backup_decision", "explain_user_access",
-            "run_ui_test", "list_ui_tests", "list_ui_runs", "export_ui_run", "list_test_users", "set_test_user_roles", "restore_test_user_roles",
+            "run_ui_test", "ui_session", "run_csharp", "get_tool_insights", "list_ui_tests", "list_ui_runs", "export_ui_run", "list_test_users", "set_test_user_roles", "restore_test_user_roles",
             "list_apps", "get_sitemap", "open_manager"
         };
 
