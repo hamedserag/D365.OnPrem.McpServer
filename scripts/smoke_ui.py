@@ -20,6 +20,14 @@ setTimeout(() => window.Xrm = {Page: {getAttribute: attribute,
   data: {save: () => Promise.resolve(), entity: {getEntityName: () => 'account', getId: () => '{11111111-1111-1111-1111-111111111111}'}}}}, 300);
 </script></body></html>"""
 
+# A custom screen: an HTML web resource whose form sits inside an iframe, like many CRM add-ons.
+CUSTOM = """<html><body><h1>Escalation</h1><iframe name="inner" src="/WebResources/new_/inner.html"></iframe></body></html>"""
+INNER = """<html><body><label for="r">Reason</label><input id="r" placeholder="Why">
+<label for="lvl">Level</label><select id="lvl"><option value="1">Tier 1</option><option value="2">Tier 2</option></select>
+<label><input type="checkbox" id="u"> Urgent</label><button onclick="go()">Escalate</button><div id="out" role="status"></div>
+<div id="spin">Loading</div><script>setTimeout(()=>document.getElementById('spin').remove(),800);
+function go(){document.getElementById('out').innerText='Sent '+r.value+' '+lvl.value+' '+u.checked}</script></body></html>"""
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -40,6 +48,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         cookies = self.headers.get("Cookie") or ""
         if host == "org.fake.test":
             if "session=good" in cookies:
+                if self.path.startswith("/WebResources/new_/custom.html"):
+                    return self.reply(200, CUSTOM)
+                if self.path.startswith("/WebResources/new_/inner.html"):
+                    return self.reply(200, INNER)
                 return self.reply(200, FORM)
             return self.reply(302, headers={"Location": "https://sts.fake.test:%d/adfs/ls/?wa=wsignin1.0" % PORT})
         if "token=good" in cookies:
@@ -128,6 +140,19 @@ steps = [{"open": {"entity": "account"}},
 error, text = call({"name": "smoke", "save": True, "test": {"steps": steps}})
 check("sign-in and all steps", not error and json.loads(text)["Passed"] and json.loads(text)["SavedRecordId"].startswith("1111"), text)
 check("password not in result", PASSWORD not in text, "leaked")
+custom = [{"navigate": {"webResource": "new_/custom.html", "data": "x=1"}},
+          {"expectElement": {"role": "heading", "name": "Escalation"}},
+          {"waitFor": {"text": "Loading", "frame": "inner", "state": "hidden"}},
+          {"type": {"label": "Reason", "frame": "inner", "value": "VIP caller"}},
+          {"select": {"label": "Level", "frame": "inner", "option": "Tier 2"}},
+          {"check": {"label": "Urgent", "frame": "inner"}},
+          {"expectElement": {"placeholder": "Why", "frame": "inner", "value": "VIP caller"}},
+          {"click": {"text": "Escalate", "frame": "inner"}},
+          {"expectElement": {"role": "status", "frame": "inner", "text": "Sent VIP caller 2 true"}}]
+error, text = call({"test": {"steps": custom}, "timeoutSeconds": 20})
+check("custom screen in an iframe", not error and json.loads(text)["Passed"], text)
+error, text = call({"test": {"steps": [{"navigate": {"url": "https://example.com/"}}]}, "timeoutSeconds": 10})
+check("navigate stays on the organization", "only opens pages of the organization" in text, text)
 error, text = call({"name": "smoke"})
 check("saved test reruns", not error and json.loads(text)["Passed"], text)
 error, text = call({"test": {"steps": [{"open": {"entity": "account"}}, {"expectValue": {"field": "name", "equals": "other"}}]}, "timeoutSeconds": 10})

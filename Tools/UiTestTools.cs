@@ -30,13 +30,20 @@ namespace D365.OnPrem.McpServer.Tools
             "{\"expectVisible\":{\"field\" or \"section\":\"tab.section\" or \"tab\",\"visible\":true}} | {\"expectRequired\":{\"field\",\"level\":\"required|recommended|none\"}} | " +
             "{\"expectDisabled\":{\"field\",\"disabled\":true}} | {\"expectNotification\":{\"contains\":\"text\",\"present\":true}} | " +
             "{\"click\":{\"text\":\"button label\"} or {\"selector\":\"css\"}} | {\"save\":{}} | {\"expectText\":{\"contains\":\"text\"}} | {\"wait\":{\"seconds\":2}}. " +
+            "Custom screens (HTML web resources, iframes, any CRM page): {\"navigate\":{\"webResource\":\"new_/page.html\",\"data\":\"optional\"} or {\"url\":\"main.aspx?...\"}} | " +
+            "{\"type\":{target,\"value\":\"text\",\"enter\":false}} | {\"press\":{\"key\":\"Enter\",target optional}} | {\"select\":{target,\"option\":\"label or value\"}} | " +
+            "{\"check\":{target,\"checked\":true}} | {\"hover\":{target}} | {\"expectElement\":{target,\"visible\":true,\"text\":\"contains\",\"value\":\"exact\",\"count\":2}} | " +
+            "{\"waitFor\":{target,\"state\":\"visible|hidden\"}}. A target is one of \"label\" (the field's label), \"text\", \"role\"+\"name\" (button, link, textbox, " +
+            "combobox, checkbox, tab...), \"placeholder\" or \"selector\" (CSS), plus \"frame\" (iframe name, id or part of its address, e.g. the web resource name) to look " +
+            "only inside that frame; click takes the same targets. Prefer label, role or text over CSS so tests survive markup changes. " +
             "{\"as\":{\"user\":\"agent\"}} switches to a test user of the profile (\"admin\" is the profile's own account), each in its own browser session. " +
             "{\"open\":{\"entity\":\"incident\",\"id\":\"$saved\"}} opens the last saved record, so another user can take it over. " +
             "Expectations are retried for a few seconds, so form scripts have time to run.";
 
         private static readonly string[] Actions =
         {
-            "as", "open", "set", "expectValue", "expectVisible", "expectRequired", "expectDisabled", "expectNotification", "click", "save", "expectText", "wait"
+            "as", "open", "set", "expectValue", "expectVisible", "expectRequired", "expectDisabled", "expectNotification", "click", "save", "expectText", "wait",
+            "navigate", "type", "press", "select", "check", "hover", "expectElement", "waitFor"
         };
 
         private static readonly object SignInSync = new object();
@@ -577,39 +584,105 @@ namespace D365.OnPrem.McpServer.Tools
 
                 case "click":
                 {
-                    var selector = (string)args["selector"];
-                    var label = (string)args["text"];
-                    if (string.IsNullOrWhiteSpace(selector) && string.IsNullOrWhiteSpace(label)) throw new ArgumentException("'click' needs 'text' or 'selector'.");
-                    var until = DateTime.UtcNow.AddMilliseconds(timeout);
-                    while (DateTime.UtcNow < until)
+                    var target = await Find(page, args, timeout, "click");
+                    if (recorder != null) await recorder.Aim(page, target, true);
+                    await target.ClickAsync();
+                    return null;
+                }
+
+                case "navigate":
+                {
+                    await page.GotoAsync(NavigateAddress(organization, args));
+                    await page.WaitForLoadStateAsync(LoadState.Load);
+                    return null;
+                }
+
+                case "type":
+                {
+                    var target = await Find(page, args, timeout, "type");
+                    if (recorder != null) await recorder.Aim(page, target, true);
+                    var value = (string)args["value"] ?? string.Empty;
+                    if ((bool?)args["clear"] == false) await target.PressSequentiallyAsync(value);
+                    else await target.FillAsync(value);
+                    if ((bool?)args["enter"] == true) await target.PressAsync("Enter");
+                    return null;
+                }
+
+                case "press":
+                {
+                    var key = Required(args, "key");
+                    if (HasTarget(args))
                     {
-                        foreach (var frame in page.Frames)
-                        {
-                            var candidates = !string.IsNullOrWhiteSpace(selector)
-                                ? new[] { frame.Locator(selector) }
-                                : new[]
-                                {
-                                    frame.GetByRole(AriaRole.Button, new FrameGetByRoleOptions { Name = label, Exact = true }),
-                                    frame.GetByRole(AriaRole.Menuitem, new FrameGetByRoleOptions { Name = label, Exact = true }),
-                                    frame.GetByText(label, new FrameGetByTextOptions { Exact = true })
-                                };
-                            foreach (var candidate in candidates)
-                            {
-                                try
-                                {
-                                    if (await candidate.First.IsVisibleAsync())
-                                    {
-                                        if (recorder != null) await recorder.Aim(page, candidate.First, true);
-                                        await candidate.First.ClickAsync();
-                                        return null;
-                                    }
-                                }
-                                catch (PlaywrightException) when (DateTime.UtcNow < until) { /* replaced while loading */ }
-                            }
-                        }
-                        await page.WaitForTimeoutAsync(300);
+                        var target = await Find(page, args, timeout, "press");
+                        if (recorder != null) await recorder.Aim(page, target, true);
+                        await target.PressAsync(key);
                     }
-                    throw new TimeoutException($"Nothing to click matched '{label ?? selector}'.");
+                    else await page.Keyboard.PressAsync(key);
+                    return null;
+                }
+
+                case "select":
+                {
+                    var option = Required(args, "option");
+                    var target = await Find(page, args, timeout, "select");
+                    if (recorder != null) await recorder.Aim(page, target, true);
+                    // A <select>: match the option's label, then its value. Anything else (a custom dropdown): open it and click the option text.
+                    if (await target.EvaluateAsync<bool>("e => e.tagName === 'SELECT'"))
+                    {
+                        var picked = await target.SelectOptionAsync(new SelectOptionValue { Label = option });
+                        if (picked.Count == 0) picked = await target.SelectOptionAsync(new SelectOptionValue { Value = option });
+                        if (picked.Count == 0) throw new InvalidOperationException($"The list has no option '{option}'.");
+                    }
+                    else
+                    {
+                        await target.ClickAsync();
+                        await (await Find(page, new JObject { ["text"] = option, ["frame"] = args["frame"] }, timeout, "select")).ClickAsync();
+                    }
+                    return null;
+                }
+
+                case "check":
+                {
+                    var target = await Find(page, args, timeout, "check");
+                    if (recorder != null) await recorder.Aim(page, target, true);
+                    await target.SetCheckedAsync((bool?)args["checked"] != false);
+                    return null;
+                }
+
+                case "hover":
+                {
+                    var target = await Find(page, args, timeout, "hover");
+                    if (recorder != null) await recorder.Aim(page, target, false);
+                    await target.HoverAsync();
+                    return null;
+                }
+
+                case "waitFor":
+                {
+                    if (string.Equals((string)args["state"], "hidden", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await Gone(page, args, timeout);
+                        return null;
+                    }
+                    var target = await Find(page, args, timeout, "waitFor");
+                    if (recorder != null) await recorder.Aim(page, target, false);
+                    return null;
+                }
+
+                case "expectElement":
+                {
+                    if ((bool?)args["visible"] == false) { await Gone(page, args, Math.Min(timeout, 8000)); return null; }
+                    var target = await Find(page, args, timeout, "expectElement");
+                    if (recorder != null) await recorder.Aim(page, target, false);
+                    var until = DateTime.UtcNow.AddMilliseconds(Math.Min(timeout, 8000));
+                    string found;
+                    do
+                    {
+                        found = await Mismatch(page, target, args);
+                        if (found == null) return null;
+                        await page.WaitForTimeoutAsync(300);
+                    } while (DateTime.UtcNow < until);
+                    throw new InvalidOperationException($"Expected {json}, but {found}.");
                 }
             }
 
@@ -693,6 +766,149 @@ namespace D365.OnPrem.McpServer.Tools
                     throw new InvalidOperationException($"Expected {json}, but {found}.");
                 }
             }
+        }
+
+        // ---------- finding elements on any page or frame ----------
+
+        private static bool HasTarget(JObject a) =>
+            new[] { "selector", "label", "text", "role", "placeholder" }.Any(k => !string.IsNullOrWhiteSpace((string)a[k]));
+
+        private static string TargetText(JObject a) =>
+            (string)a["label"] ?? (string)a["text"] ?? (string)a["placeholder"] ?? (string)a["selector"] ??
+            ((string)a["role"] + ((string)a["name"] != null ? " " + (string)a["name"] : ""));
+
+        private static IEnumerable<IFrame> Frames(IPage page, JObject a)
+        {
+            var want = ((string)a["frame"])?.Trim();
+            if (string.IsNullOrEmpty(want)) return page.Frames;
+            return page.Frames.Where(f =>
+            {
+                if (string.Equals(f.Name, want, StringComparison.OrdinalIgnoreCase)) return true;
+                try { return Uri.UnescapeDataString(f.Url).IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0; } catch (UriFormatException) { return false; }
+            });
+        }
+
+        // Every way the target could match in one frame, most specific first.
+        private static IEnumerable<ILocator> Candidates(IFrame f, JObject a, string action)
+        {
+            var exact = (bool?)a["exact"] != false;
+            if (!string.IsNullOrWhiteSpace((string)a["selector"])) { yield return f.Locator((string)a["selector"]); yield break; }
+            if (!string.IsNullOrWhiteSpace((string)a["role"]))
+            {
+                if (!Enum.TryParse((string)a["role"], true, out AriaRole role)) throw new ArgumentException($"Unknown role '{(string)a["role"]}'. Use button, link, textbox, combobox, checkbox, tab, menuitem, option, row, cell...");
+                yield return f.GetByRole(role, new FrameGetByRoleOptions { Name = (string)a["name"], Exact = (string)a["name"] != null && exact });
+                yield break;
+            }
+            if (!string.IsNullOrWhiteSpace((string)a["label"]))
+            {
+                yield return f.GetByLabel((string)a["label"], new FrameGetByLabelOptions { Exact = exact });
+                yield return f.GetByRole(AriaRole.Textbox, new FrameGetByRoleOptions { Name = (string)a["label"], Exact = exact });
+                yield return f.GetByRole(AriaRole.Combobox, new FrameGetByRoleOptions { Name = (string)a["label"], Exact = exact });
+                yield break;
+            }
+            if (!string.IsNullOrWhiteSpace((string)a["placeholder"])) { yield return f.GetByPlaceholder((string)a["placeholder"], new FrameGetByPlaceholderOptions { Exact = exact }); yield break; }
+            var text = (string)a["text"];
+            if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException($"'{action}' needs a target: label, text, role, placeholder or selector.");
+            if (action == "click")
+            {
+                yield return f.GetByRole(AriaRole.Button, new FrameGetByRoleOptions { Name = text, Exact = exact });
+                yield return f.GetByRole(AriaRole.Menuitem, new FrameGetByRoleOptions { Name = text, Exact = exact });
+                yield return f.GetByRole(AriaRole.Link, new FrameGetByRoleOptions { Name = text, Exact = exact });
+                yield return f.GetByRole(AriaRole.Tab, new FrameGetByRoleOptions { Name = text, Exact = exact });
+            }
+            yield return f.GetByText(text, new FrameGetByTextOptions { Exact = exact });
+        }
+
+        /// <summary>The first visible element matching the target, waiting up to the timeout (pages and frames load late).</summary>
+        private static async Task<ILocator> Find(IPage page, JObject a, int timeout, string action)
+        {
+            var index = (int?)a["index"] ?? 0;
+            var until = DateTime.UtcNow.AddMilliseconds(timeout);
+            var framesSeen = false;
+            do
+            {
+                foreach (var frame in Frames(page, a))
+                {
+                    framesSeen = true;
+                    foreach (var candidate in Candidates(frame, a, action))
+                    {
+                        try
+                        {
+                            var item = index > 0 ? candidate.Nth(index) : candidate.First;
+                            if (await item.IsVisibleAsync()) return item;
+                        }
+                        catch (PlaywrightException) { /* frame navigated or element replaced */ }
+                    }
+                }
+                await page.WaitForTimeoutAsync(300);
+            } while (DateTime.UtcNow < until);
+            if (!framesSeen) throw new TimeoutException($"No frame matched '{(string)a["frame"]}'. Frames on the page: " +
+                string.Join(", ", page.Frames.Select(f => string.IsNullOrEmpty(f.Name) ? Short(f.Url) : f.Name).Distinct().Take(12)));
+            throw new TimeoutException($"Nothing visible matched {TargetText(a)}{((string)a["frame"] != null ? " in frame " + (string)a["frame"] : "")}.");
+        }
+
+        private static async Task Gone(IPage page, JObject a, int timeout)
+        {
+            var until = DateTime.UtcNow.AddMilliseconds(timeout);
+            do
+            {
+                var any = false;
+                foreach (var frame in Frames(page, a))
+                    foreach (var candidate in Candidates(frame, a, "expectElement"))
+                        try { if (await candidate.First.IsVisibleAsync()) any = true; } catch (PlaywrightException) { }
+                if (!any) return;
+                await page.WaitForTimeoutAsync(300);
+            } while (DateTime.UtcNow < until);
+            throw new InvalidOperationException($"{TargetText(a)} is still visible.");
+        }
+
+        // Null when text, value and count hold; else what was found.
+        private static async Task<string> Mismatch(IPage page, ILocator target, JObject a)
+        {
+            if (a["count"] != null)
+            {
+                var n = 0;
+                foreach (var frame in Frames(page, a))
+                    foreach (var c in Candidates(frame, a, "expectElement").Take(1))
+                        try { n += await c.CountAsync(); } catch (PlaywrightException) { }
+                if (n != (int)a["count"]) return $"{n} matched";
+            }
+            if (a["text"] != null && (a["label"] != null || a["role"] != null || a["selector"] != null || a["placeholder"] != null))
+            {
+                var t = await target.InnerTextAsync();
+                if (t.IndexOf((string)a["text"], StringComparison.OrdinalIgnoreCase) < 0) return "its text is " + JsonText(t);
+            }
+            if (a["value"] != null)
+            {
+                var v = await target.InputValueAsync();
+                if (v != (string)a["value"]) return "its value is " + JsonText(v);
+            }
+            return null;
+        }
+
+        private static string JsonText(string s) => Newtonsoft.Json.JsonConvert.ToString(s == null ? null : s.Length > 120 ? s.Substring(0, 120) + "..." : s);
+
+        private static string Short(string url) => url == null ? "" : url.Length > 60 ? url.Substring(0, 60) + "..." : url;
+
+        // Web resources and CRM pages of this organization only, so a test cannot be pointed at another site with the profile's sign-in.
+        private static string NavigateAddress(Uri organization, JObject a)
+        {
+            var resource = ((string)a["webResource"])?.Trim();
+            Uri address;
+            if (!string.IsNullOrEmpty(resource))
+            {
+                address = new Uri(organization, "WebResources/" + resource.TrimStart('/'));
+                var data = (string)a["data"];
+                if (!string.IsNullOrEmpty(data)) address = new Uri(address.AbsoluteUri + "?data=" + Uri.EscapeDataString(data));
+            }
+            else
+            {
+                var url = Required(a, "url");
+                address = Uri.TryCreate(url, UriKind.Absolute, out var abs) ? abs : new Uri(organization, url.TrimStart('/'));
+            }
+            if (!string.Equals(address.Host, organization.Host, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"'navigate' only opens pages of the organization ({organization.Host}).");
+            return address.AbsoluteUri;
         }
 
         private static string Required(JObject args, string key)

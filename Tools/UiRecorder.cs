@@ -137,6 +137,9 @@ namespace D365.OnPrem.McpServer.Tools
             return Visible(page, f => f.Locator(selector));
         }
 
+        private static string Target(JObject a) =>
+            (string)a["label"] ?? (string)a["text"] ?? (string)a["placeholder"] ?? (string)a["name"] ?? (string)a["role"] ?? (string)a["selector"] ?? "the page";
+
         private static string Describe(string action, JObject a)
         {
             string Show(JToken v) => v == null || v.Type == JTokenType.Null ? "empty" : v.ToString(Newtonsoft.Json.Formatting.None);
@@ -152,7 +155,16 @@ namespace D365.OnPrem.McpServer.Tools
                 case "expectDisabled": return $"Check {thing} is {((bool?)a["disabled"] == false ? "editable" : "locked")}";
                 case "expectNotification": return $"Check the message \"{(string)a["contains"]}\" is {((bool?)a["present"] == false ? "not shown" : "shown")}";
                 case "expectText": return $"Check the page shows \"{(string)a["contains"]}\"";
-                case "click": return "Click " + ((string)a["text"] ?? (string)a["selector"]);
+                case "click": return "Click " + Target(a);
+                case "navigate": return "Open " + ((string)a["webResource"] ?? (string)a["url"]);
+                case "type": return $"Type \"{(string)a["value"]}\" in {Target(a)}";
+                case "press": return "Press " + (string)a["key"] + (a["label"] != null || a["selector"] != null || a["text"] != null || a["role"] != null || a["placeholder"] != null ? " in " + Target(a) : "");
+                case "select": return $"Choose {(string)a["option"]} in {Target(a)}";
+                case "check": return ((bool?)a["checked"] == false ? "Untick " : "Tick ") + Target(a);
+                case "hover": return "Point at " + Target(a);
+                case "waitFor": return $"Wait for {Target(a)} to {((string)a["state"] == "hidden" ? "go" : "appear")}";
+                case "expectElement": return $"Check {Target(a)} is " + ((bool?)a["visible"] == false ? "hidden" :
+                    a["value"] != null ? $"\"{(string)a["value"]}\"" : a["count"] != null ? $"there {(int)a["count"]} times" : "shown");
                 case "save": return "Save the record";
                 case "wait": return $"Wait {(double?)a["seconds"] ?? 1} s";
                 default: return action;
