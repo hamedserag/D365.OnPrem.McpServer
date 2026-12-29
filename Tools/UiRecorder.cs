@@ -34,6 +34,9 @@ namespace D365.OnPrem.McpServer.Tools
         }
 
         public JObject Run { get; }
+
+        /// <summary>Steps in the test, for the player's "running now" line.</summary>
+        public int Total { get; set; }
         public string Id => (string)Run["id"];
 
         public void Begin(int number, string action, JObject args, string user)
@@ -44,6 +47,7 @@ namespace D365.OnPrem.McpServer.Tools
                 ["n"] = number, ["action"] = action, ["user"] = user, ["caption"] = Describe(action, args),
                 ["kind"] = action == "click" || action == "save" ? "click" : action == "set" ? "fill" : action.StartsWith("expect") ? "check" : "view"
             };
+            _store.LiveStep(number, (string)_current["caption"], user);
             if (action == "set") _current["value"] = args["value"] == null ? "" : args["value"].ToString(Newtonsoft.Json.Formatting.None).Trim('"');
         }
 

@@ -5,66 +5,159 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>D365 Test Player</title>
 <style>
-:root{--bg:#f4f4f2;--card:#fff;--text:#1d1d1b;--muted:#6b6b66;--line:rgba(0,0,0,.12);--accent:#2f6fde;--good:#1e8a5a;--bad:#c23b32;--mark:#e8590c}
-@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1e;--text:#ededeb;--muted:#9a9a95;--line:rgba(255,255,255,.14);--accent:#6c9cf5;--good:#4cc08a;--bad:#ef6f66;--mark:#ff8a4c}}
-*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif;display:grid;grid-template-columns:250px 1fr 300px}
-aside,.right{background:var(--card);overflow:auto;padding:10px;border-right:1px solid var(--line)}.right{border-right:0;border-left:1px solid var(--line)}
-main{display:flex;flex-direction:column;min-width:0;padding:10px 14px;gap:8px;overflow:auto}
-h1{font-size:15px;margin:2px 4px 8px}h2{font-size:15px;margin:0}
-input,select,textarea,button{font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:7px;padding:5px 10px}
-button{cursor:pointer}button:hover{border-color:var(--muted)}button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
-.suite{font-weight:600;margin:10px 4px 2px;display:flex;justify-content:space-between;gap:6px}
-.case,.step{display:flex;gap:8px;align-items:baseline;padding:5px 8px;border-radius:7px;cursor:pointer}
-.case:hover,.step:hover{background:var(--bg)}.case.on,.step.on{background:var(--bg);box-shadow:inset 3px 0 var(--accent)}
-.s{flex:none;width:14px;text-align:center;font-weight:700}.pass{color:var(--good)}.fail{color:var(--bad)}.none{color:var(--muted)}
-.sub{color:var(--muted);font-size:12.5px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
-.stage{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;background:#000;border-radius:10px;border:1px solid var(--line);flex:none}
+/*@theme*/
+@media (min-width:70.01rem){body{height:100vh;display:flex;flex-direction:column}.app{flex:1;min-height:0}}
+.app{display:grid;grid-template-columns:16.5rem minmax(0,1fr) 21rem}
+.side,.review{background:var(--surface);overflow:auto;padding:.875rem}
+.side{border-right:1px solid var(--line)}.review{border-left:1px solid var(--line)}
+main{min-width:0;padding:.875rem 1.125rem 1.5rem;overflow:auto;display:flex;flex-direction:column;gap:.75rem}
+@media (max-width:70rem){.app{grid-template-columns:minmax(0,1fr) 19rem}.side{grid-column:1/-1;border-right:0;border-bottom:1px solid var(--line);max-height:9rem;padding:.5rem .875rem}.side .field{flex-direction:row;align-items:center;gap:.75rem;white-space:nowrap}.side .suite{margin-top:.5rem}.sidehead{flex-direction:row;flex-wrap:wrap;align-items:center}.sidehead .field{flex:1 1 15rem}.side{max-height:13rem}}
+@media (max-width:48rem){.app{grid-template-columns:1fr}.review{grid-column:1/-1;border-left:0;border-top:1px solid var(--line)}}
+
+.suite{display:flex;justify-content:space-between;gap:.5rem;align-items:baseline;margin:1rem .25rem .25rem;font-family:var(--display);font-weight:600}
+.suite span{font-family:var(--text);font-weight:400;color:var(--muted);font-size:.8125rem}
+.case,.step{display:flex;gap:.625rem;align-items:baseline;width:100%;min-height:2.5rem;padding:.4375rem .625rem;border:0;border-radius:var(--r);background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.case:hover,.step:hover{background:var(--sunken)}
+.case[aria-current=true],.step[aria-current=step]{background:var(--accent-wash);box-shadow:inset 3px 0 var(--accent)}
+.s{flex:none;width:1.125rem;text-align:center;font-weight:700}.pass{color:var(--good)}.fail{color:var(--bad)}.none{color:var(--muted)}
+.chip.pass{background:var(--good-wash)}.chip.fail{background:var(--bad-wash)}
+
+.stage{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;background:#06100d;border-radius:var(--r);border:1px solid var(--line);flex:none}
 .world{position:absolute;inset:0;transform-origin:0 0;transition:transform .45s ease}.world img{width:100%;height:100%;display:block}
-.box{position:absolute;border:3px solid var(--mark);border-radius:6px;box-shadow:0 0 0 4px rgba(232,89,12,.25)}
+.box{position:absolute;border:3px solid var(--mark);border-radius:6px;box-shadow:0 0 0 4px rgba(217,72,15,.28)}
 .cursor{position:absolute;width:26px;height:26px;transition:left var(--move,.5s) ease,top var(--move,.5s) ease;left:50%;top:50%;z-index:3;filter:drop-shadow(0 1px 2px rgba(0,0,0,.6))}
 .ripple{position:absolute;width:12px;height:12px;margin:-6px;border-radius:50%;background:var(--mark);z-index:2;animation:r .6s ease-out 2}
 @keyframes r{from{transform:scale(1);opacity:.9}to{transform:scale(6);opacity:0}}
-.tag{position:absolute;background:var(--mark);color:#fff;font-size:12.5px;font-weight:600;padding:2px 8px;border-radius:6px;white-space:nowrap;max-width:70%;overflow:hidden;text-overflow:ellipsis;z-index:2}
-.cap{padding:8px 12px;border-radius:8px;background:var(--card);border:1px solid var(--line);border-left:5px solid var(--good)}.cap.fail{border-left-color:var(--bad);color:var(--text)}
-.bar{height:4px;background:var(--line);border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);width:0}
-.empty{margin:auto;color:var(--muted);text-align:center;max-width:420px}.hidden{display:none!important}
-textarea{width:100%;resize:vertical}
-@media (max-width:1100px){body{grid-template-columns:210px 1fr}.right{grid-column:2;border-left:0;border-top:1px solid var(--line)}aside{grid-row:span 2}}
+.tag{position:absolute;background:var(--mark);color:#fff;font-size:.8125rem;font-weight:600;padding:2px 8px;border-radius:6px;white-space:nowrap;max-width:70%;overflow:hidden;text-overflow:ellipsis;z-index:2}
+.nopic{position:absolute;inset:0;display:grid;place-items:center;color:#9db0b6;text-align:center;padding:1rem}
+.cap{padding:.625rem .875rem;border-radius:var(--r);background:var(--surface);border:1px solid var(--line);border-left:6px solid var(--good)}
+.cap.fail{border-left-color:var(--bad)}
+.cap b{font-family:var(--display)}
+.bar{height:.375rem;background:var(--sunken);border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);width:0}
+.controls{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.controls .gap{margin-left:auto}
+.speed{display:flex;align-items:center;gap:.5rem;font-size:.875rem}.speed input{width:7.5rem;min-height:0;padding:0;accent-color:var(--accent)}
+.keys{color:var(--muted);font-size:.8125rem}
+kbd{font-family:var(--mono);font-size:.75rem;padding:.0625rem .375rem;border:1px solid var(--edge);border-bottom-width:2px;border-radius:4px;background:var(--surface)}
+.sidehead{display:flex;flex-direction:column;gap:.5rem}
+.bulk{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.5rem .625rem;margin:.625rem 0 0;background:var(--surface);border:1px solid var(--bad);border-left-width:4px;border-radius:var(--r);font-size:.875rem}
+.case input[type=checkbox],.suite input[type=checkbox]{width:1.125rem;height:1.125rem;min-height:0;flex:none;accent-color:var(--accent);align-self:center}
+label.case{cursor:pointer}label.case.off{cursor:default;opacity:.6}
+.suite label{display:flex;gap:.5rem;align-items:center;cursor:pointer}
+.count{margin-left:auto;color:var(--muted);font-size:.8125rem;white-space:nowrap}
+.chip.run{background:var(--warn-wash);color:var(--warn);margin-left:auto}
+.live{display:flex;flex-direction:column;gap:.375rem;padding:.75rem .875rem;border-radius:var(--r);background:var(--rail);color:var(--rail-ink)}
+.live b{font-family:var(--display);font-weight:600}
+.live .lmeter{height:.3125rem;background:var(--rail-line);border-radius:9px;overflow:hidden}
+.live .lmeter i{display:block;height:100%;background:var(--warn-bar);transition:width .4s ease}
+.pulse{width:.625rem;height:.625rem;border-radius:50%;background:var(--warn-bar);flex:none;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+details.keep{margin-top:1rem;border-top:1px solid var(--line);padding-top:.5rem}
+.empty-main{margin:auto;max-width:26rem;text-align:center;color:var(--muted)}
+.empty-main h2{color:var(--ink);margin-bottom:.5rem}
+#steps{display:flex;flex-direction:column;gap:2px;margin:.5rem 0 1rem}
 </style>
 </head>
 <body>
-<aside><h1>Test suites</h1><input id="q" placeholder="Filter cases" style="width:100%"><div id="tree"></div></aside>
-<main>
-  <div id="empty" class="empty">Pick a test case on the left.</div>
-  <div id="view" class="hidden" style="display:flex;flex-direction:column;gap:8px">
-    <div class="row"><h2 id="title"></h2><span id="status"></span><span class="grow"></span><select id="runs" title="Earlier runs of this case"></select><button id="link">Copy link</button><button id="gif">Download GIF</button><button id="del">Delete run</button></div>
-    <div class="stage" id="stage"><div class="world" id="world"></div></div>
-    <div class="bar"><i id="progress"></i></div>
-    <div class="cap" id="cap"></div>
+<header class="rail"><div class="rail-in">
+  <a class="mark" id="home" href="/"><b aria-hidden="true">D</b>D365 MCP Manager</a>
+  <ul class="tabs"><li><a id="homeTab" href="/">Profiles and backups</a></li><li><a href="#" aria-current="page">Test player</a></li></ul>
+</div></header>
+<div class="env" id="env" data-mode="none" role="status"></div>
+
+<div class="app">
+<nav class="side" aria-label="Test suites">
+  <div class="sidehead">
+    <label class="field">Suite<select id="suiteSel"><option value="">All suites</option></select></label>
+    <label class="field">Find a test case<input id="q" type="search" placeholder="Type part of a name"></label>
+    <button class="btn small" id="selMode" type="button" aria-pressed="false">Select runs to delete</button>
+  </div>
+  <div id="bulk" class="bulk hidden" role="region" aria-label="Delete selected runs">
+    <span id="bulkCount" class="grow" aria-live="polite"></span>
+    <button class="btn small quiet" id="bulkCancel" type="button">Cancel</button>
+    <button class="btn small danger solid" id="bulkDel" type="button" disabled>Delete runs</button>
+  </div>
+  <div id="tree"></div>
+  <details class="keep" id="keep"><summary>Run history</summary>
+    <form id="kf" style="display:flex;flex-direction:column;gap:.625rem;margin-top:.5rem">
+      <label class="field">Delete runs older than (days)<input name="keepDays" type="number" min="0" max="3650"><span class="hint">0 means no age limit. Old runs go about once an hour.</span></label>
+      <label class="field">Keep at most (runs per case)<input name="keepPerCase" type="number" min="1" max="100"></label>
+      <label class="check"><input type="checkbox" name="keepReviewed"><span>Keep runs that have a review, whatever their age</span></label>
+      <div><button class="btn small primary" type="submit">Save run history</button></div>
+    </form>
+  </details>
+</nav>
+
+<main id="main">
+  <div id="live" class="live hidden" role="region" aria-label="Running now"></div>
+  <div id="empty" class="empty-main" style="margin-top:3rem"><h2>Pick a test case</h2><p>Choose one on the left to watch its last run. Every saved test case is listed, whether it has run or not.</p></div>
+  <div id="view" class="hidden" style="display:flex;flex-direction:column;gap:.75rem">
     <div class="row">
-      <button id="first" title="First step (Home)">⏮</button><button id="prev" title="Previous (←)">◀</button><button id="play" title="Play or pause (Space)">▶ Play</button><button id="next" title="Next (→)">▶▏</button><button id="fail" title="Next failed step (F)">Next failure</button>
-      <label class="row">Speed <input id="speed" type="range" min="0" max="4" step="1" value="2" style="width:120px;padding:0"><b id="speedName"></b></label>
-      <span class="grow"></span>
-      <button id="zoom" title="Zoom to the marked area (Z)">Zoom</button><button id="stopFail" class="on" title="Pause when a step failed">Stop on failure</button><button id="auto" title="Continue with the next case">Play whole suite</button>
+      <h1 id="title" style="font-size:1.25rem"></h1><span id="status"></span><span class="grow"></span>
+      <label class="row" style="font-size:.875rem">Run <select id="runs" style="width:auto"></select></label>
+      <button class="btn small" id="link" type="button">Copy link</button>
+      <button class="btn small" id="gif" type="button">Download GIF</button>
+      <button class="btn small danger quiet" id="del" type="button">Delete run</button>
     </div>
+    <div class="stage" id="stage" role="img" aria-label="Recorded screen for the current step"><div class="world" id="world"></div></div>
+    <div class="bar" role="progressbar" aria-label="Progress through the steps" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="barBox"><i id="progress"></i></div>
+    <div class="cap" id="cap" aria-live="polite"></div>
+    <div class="controls" role="group" aria-label="Playback">
+      <button class="btn" id="first" type="button" aria-keyshortcuts="Home">First step</button>
+      <button class="btn" id="prev" type="button" aria-keyshortcuts="ArrowLeft">Previous step</button>
+      <button class="btn primary" id="play" type="button" aria-keyshortcuts="Space">Play</button>
+      <button class="btn" id="next" type="button" aria-keyshortcuts="ArrowRight">Next step</button>
+      <button class="btn" id="fail" type="button" aria-keyshortcuts="F">Next failure</button>
+      <label class="speed gap">Speed <input id="speed" type="range" min="0" max="4" step="1" value="2" aria-describedby="speedName"> <b id="speedName" style="min-width:4rem"></b></label>
+    </div>
+    <div class="controls" role="group" aria-label="Playback options">
+      <button class="btn small" id="zoom" type="button" aria-pressed="false" aria-keyshortcuts="Z">Zoom to the marked area</button>
+      <button class="btn small" id="stopFail" type="button" aria-pressed="true">Pause on a failed step</button>
+      <button class="btn small" id="auto" type="button" aria-pressed="false">Continue with the next case</button>
+    </div>
+    <p class="keys">Keys: <kbd>Space</kbd> play or pause, <kbd>←</kbd> <kbd>→</kbd> step, <kbd>Home</kbd> <kbd>End</kbd> first or last step, <kbd>F</kbd> next failure, <kbd>Z</kbd> zoom.</p>
   </div>
 </main>
-<div class="right">
+
+<aside class="review" aria-label="Steps and review">
   <div id="side" class="hidden">
-    <div class="sub" id="meta"></div>
-    <div id="steps" style="margin:8px 0"></div>
-    <h2 style="margin-top:12px">Your review</h2><div class="sub">For the step on screen. Claude can read it.</div>
-    <div class="row" style="margin:8px 0"><button id="ok">✓ Looks right</button><button id="wrong">✗ Wrong</button></div>
-    <textarea id="comment" rows="3" placeholder="What is wrong or what to change"></textarea>
-    <div class="row" style="margin-top:6px"><button id="saveNote">Save comment</button><span class="sub" id="saved"></span></div>
+    <p class="sub" id="meta" style="margin:0"></p>
+    <h2 style="font-size:1rem;margin-top:.875rem">Steps</h2>
+    <div id="steps"></div>
+    <h2 style="font-size:1rem">Your review of this step</h2>
+    <p class="sub" style="margin:.25rem 0 .625rem">Claude reads what you write here.</p>
+    <div class="row">
+      <button class="btn" id="ok" type="button" aria-pressed="false">Looks right</button>
+      <button class="btn" id="wrong" type="button" aria-pressed="false">Needs a fix</button>
+    </div>
+    <label class="field" style="margin-top:.75rem">Comment<textarea id="comment" rows="3" placeholder="What is wrong, or what should change?"></textarea></label>
+    <div class="row" style="margin-top:.625rem"><button class="btn primary small" id="saveNote" type="button">Save comment</button><span class="sub" id="saved" role="status"></span></div>
   </div>
+  <p class="sub" id="sidehint">Open a test case to review its steps.</p>
+</aside>
 </div>
+<dialog id="askDlg" role="alertdialog" aria-labelledby="askT" aria-describedby="askB"><div class="d-body"><h2 id="askT"></h2><p id="askB" style="margin:0"></p></div><div class="d-foot"><button class="btn" type="button" id="askNo">Cancel</button><button class="btn danger solid" type="button" id="askYes">Delete run</button></div></dialog>
+<div class="toasts" id="toast" aria-live="polite"></div>
 <script>
 "use strict";
 const token=new URLSearchParams(location.search).get("t")||"";
-const $=s=>document.querySelector(s);
+const $$=s=>document.querySelector(s);
 const el=(tag,attrs={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==="class")e.className=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":v)}for(const k of kids.flat()){if(k==null||k===false)continue;e.append(k.nodeType?k:document.createTextNode(String(k)))}return e};
-async function api(method,path,body){const r=await fetch(path,{method,headers:{"X-Manager-Token":token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({error:"Bad response ("+r.status+")"}));if(!r.ok)throw new Error(j.error||("HTTP "+r.status));return j}
+async function api(method,path,body){const r=await fetch(path,{method,headers:{"X-Manager-Token":token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({error:"The server sent a reply this page cannot read (status "+r.status+")."}));if(!r.ok)throw new Error(j.error||("The server answered with status "+r.status+"."));return j}
+function toast(msg,kind){const d=el("div",{class:"toast "+(kind||""),role:kind==="err"?"alert":"status"},el("span",{},msg),el("button",{type:"button",onclick:()=>d.remove()},"Close"));$$("#toast").append(d);if(!kind)setTimeout(()=>d.remove(),6000)}
+function ask(title,body,yes){return new Promise(done=>{const back=document.activeElement,d=$$("#askDlg");$$("#askT").textContent=title;$$("#askB").textContent=body;$$("#askYes").textContent=yes;
+  const fin=v=>{d.close(v?"yes":"no")};$$("#askNo").onclick=()=>fin(false);$$("#askYes").onclick=()=>fin(true);
+  d.onclose=()=>{if(back&&back.isConnected)back.focus();done(d.returnValue==="yes")};d.showModal();$$("#askNo").focus()})}
+$$("#home").href=$$("#homeTab").href="/?t="+encodeURIComponent(token);
+
+// Same strip as the manager: which organization this is, and whether Claude can change it
+async function strip(){try{const st=await api("GET","/api/state"),c=st.connection,box=$$("#env");box.replaceChildren();
+  const act=st.profiles.find(p=>st.activeProfile&&p.Name.toLowerCase()===st.activeProfile.toLowerCase());
+  if(c.profile){const mode=act&&act.Production?"prod":c.readOnly?"read":"write";box.dataset.mode=mode;
+    box.append(el("span",{class:"env-org"},c.profile),el("span",{class:"env-url"},c.url||""),el("span",{class:"grow"}),
+      mode==="prod"?el("span",{class:"chip bad"},"Production: Claude can only read"):mode==="read"?el("span",{class:"chip acc"},"Read-only"):el("span",{class:"chip warn"},"Claude can change this organization"))}
+  else box.append(el("span",{class:"env-org"},"No active profile"))}catch{$$("#env").classList.add("hidden")}}
+
 const images=new Map();
 async function picture(id,file){const key=id+"/"+file;if(!images.has(key))images.set(key,fetch("/api/run-image?id="+id+"&file="+file,{headers:{"X-Manager-Token":token}}).then(r=>r.blob()).then(b=>URL.createObjectURL(b)));return images.get(key)}
 
@@ -72,32 +165,84 @@ const SPEEDS=[["Slower",4500],["Slow",3000],["Normal",2000],["Fast",1100],["Fast
 const prefs=(()=>{try{return JSON.parse(localStorage.getItem("player")||"{}")}catch{return{}}})();
 const keep=()=>{try{localStorage.setItem("player",JSON.stringify(prefs))}catch{}};
 let data={runs:[],tests:[]},run=null,index=0,playing=false,timers=[],shown=0;
-const speed=()=>SPEEDS[+$("#speed").value][1];
+const speed=()=>SPEEDS[+$$("#speed").value][1];
+const isOn=id=>$$("#"+id).getAttribute("aria-pressed")==="true";
+const setOn=(id,v)=>$$("#"+id).setAttribute("aria-pressed",v?"true":"false");
 
 function cases(){const m=new Map();const add=(suite,name)=>{const k=suite+"\n"+name;if(!m.has(k))m.set(k,{suite,name,runs:[]});return m.get(k)};
   for(const t of data.tests)add(t.suite,t.case);for(const r of data.runs)add(r.suite,r.case).runs.push(r);
   return [...m.values()].sort((a,b)=>a.suite.localeCompare(b.suite)||a.name.localeCompare(b.name,undefined,{numeric:true}))}
-const mark=r=>!r?["none","•"]:r.passed?["pass","✓"]:["fail","✗"];
-function tree(){const q=$("#q").value.toLowerCase(),t=$("#tree");t.replaceChildren();let suite=null;const all=cases();
-  for(const c of all){if(q&&!(c.suite+" "+c.name).toLowerCase().includes(q))continue;
-    if(c.suite!==suite){suite=c.suite;const mine=all.filter(x=>x.suite===suite);t.append(el("div",{class:"suite"},suite,el("span",{class:"sub"},mine.filter(x=>x.runs[0]&&x.runs[0].passed).length+"/"+mine.length+" passed")))}
-    const last=c.runs[0],[cls,sign]=mark(last);
-    t.append(el("div",{class:"case"+(run&&run.suite===c.suite&&run.case===c.name?" on":""),onclick:()=>{if(last)open(last.id,1);else alert("This case has not been run yet. Ask Claude to run it.")}},el("span",{class:"s "+cls},sign),el("span",{},c.name),last&&last.reviewedWrong?el("span",{class:"fail sub"},last.reviewedWrong+" wrong"):null))}
-  if(!all.length)t.append(el("div",{class:"sub",style:"padding:8px"},"No test runs yet. Ask Claude to run a UI test."))}
+const mark=r=>!r?["none","–","not run yet"]:r.passed?["pass","✓","passed"]:["fail","✗","failed"];
+// Selecting cases whose runs to delete in one go
+let selecting=false;const picked=new Set();
+const key=c=>c.suite+"\n"+c.name;
+const plural=(n,w)=>n+" "+w+(n===1?"":"s");
+function suites(){const all=cases(),names=[...new Set(all.map(c=>c.suite))],sel=$$("#suiteSel"),v=sel.value;
+  sel.replaceChildren(el("option",{value:""},"All suites ("+names.length+")"),...names.map(n=>el("option",{value:n,selected:n===v},n+" ("+all.filter(c=>c.suite===n).length+")")))}
+function tree(){const q=$$("#q").value.toLowerCase(),only=$$("#suiteSel").value,t=$$("#tree"),live=data.live;t.replaceChildren();let suite=null;const all=cases();let shownCount=0;
+  for(const c of all){if(only&&c.suite!==only)continue;if(q&&!(c.suite+" "+c.name).toLowerCase().includes(q))continue;shownCount++;
+    if(c.suite!==suite){suite=c.suite;const mine=all.filter(x=>x.suite===suite),passed=mine.filter(x=>x.runs[0]&&x.runs[0].passed).length,withRuns=mine.filter(x=>x.runs.length);
+      const tally=el("span",{},passed+" of "+mine.length+" passed");
+      if(selecting){const s=suite,box=el("input",{type:"checkbox","aria-label":"Select every case in "+s,disabled:!withRuns.length});box.checked=withRuns.length>0&&withRuns.every(x=>picked.has(key(x)));
+        box.onchange=()=>{for(const x of withRuns)box.checked?picked.add(key(x)):picked.delete(key(x));tree();bulkBar()};
+        t.append(el("div",{class:"suite"},el("label",{},box,s),tally))}
+      else t.append(el("div",{class:"suite",role:"presentation"},suite,tally))}
+    const last=c.runs[0],[cls,sign,word]=mark(last),cur=run&&run.suite===c.suite&&run.case===c.name,running=live&&live.suite===c.suite&&live.case===c.name;
+    const label=[el("span",{class:"s "+cls,"aria-hidden":"true"},sign),el("span",{class:"sr"},word+": "),el("span",{},c.name)];
+    if(selecting){const box=el("input",{type:"checkbox",disabled:!c.runs.length});box.checked=picked.has(key(c));
+      box.onchange=()=>{box.checked?picked.add(key(c)):picked.delete(key(c));tree();bulkBar()};
+      t.append(el("label",{class:"case"+(c.runs.length?"":" off")},box,...label,el("span",{class:"count"},c.runs.length?plural(c.runs.length,"run"):"No runs")))}
+    else t.append(el("button",{class:"case",type:"button","aria-current":cur?"true":null,onclick:()=>{if(last)open(last.id,1);else toast("“"+c.name+"” is saved but has not run yet. Ask Claude to run it.")}},
+      ...label,running?el("span",{class:"chip run"},"Running"):last&&last.reviewedWrong?el("span",{class:"chip fail",style:"margin-left:auto"},last.reviewedWrong+" to fix"):null))}
+  if(!all.length)t.append(el("p",{class:"sub",style:"padding:.5rem"},"No test cases yet. Ask Claude to save or run a UI test."));
+  else if(!shownCount)t.append(el("p",{class:"sub",style:"padding:.5rem"},only&&!q?"This suite has no cases.":"No test case matches “"+$$("#q").value+"”. Clear the search to see all."))}
+function bulkBar(){const chosen=cases().filter(c=>picked.has(key(c))),runs=chosen.reduce((n,c)=>n+c.runs.length,0);
+  $$("#bulk").classList.toggle("hidden",!selecting);
+  $$("#bulkCount").textContent=chosen.length?plural(chosen.length,"case")+" selected, "+plural(runs,"run"):"Tick the cases whose runs you want to delete.";
+  $$("#bulkDel").disabled=!runs;$$("#bulkDel").textContent=runs?"Delete "+plural(runs,"run"):"Delete runs"}
+function setSelecting(v){selecting=v;picked.clear();setOn("selMode",v);$$("#selMode").textContent=v?"Stop selecting":"Select runs to delete";tree();bulkBar()}
+async function bulkDelete(){const chosen=cases().filter(c=>picked.has(key(c))),ids=chosen.flatMap(c=>c.runs.map(r=>r.id));if(!ids.length)return;
+  if(!await ask("Delete "+plural(ids.length,"run")+"?","The recorded runs and pictures of "+plural(chosen.length,"case")+" are removed for good, reviews included. The saved test cases stay and can run again.","Delete "+plural(ids.length,"run")))return;
+  try{const r=await api("DELETE","/api/runs",{ids});if(run&&ids.includes(run.id)){stop();run=null;$$("#view").classList.add("hidden");$$("#side").classList.add("hidden");$$("#sidehint").classList.remove("hidden");$$("#empty").classList.remove("hidden")}
+    toast("Deleted "+plural(r.deleted??ids.length,"run")+".");setSelecting(false);await refresh()}catch(e){toast("Could not delete the runs. "+e.message,"err")}}
 
-async function refresh(){data=await api("GET","/api/runs");tree()}
-async function open(id,step,zoom){stop();run=await api("GET","/api/run?id="+id);index=Math.max(0,run.steps.findIndex(s=>s.n===step));if(zoom!=null){$("#zoom").classList.toggle("on",zoom)}
-  $("#empty").classList.add("hidden");$("#view").classList.remove("hidden");$("#side").classList.remove("hidden");
-  $("#title").textContent=run.suite+" › "+run.case;$("#status").className=run.passed?"pass":"fail";$("#status").textContent=run.passed?"PASSED":"FAILED";
+// Run history: how long runs are kept
+function fillKeep(){const r=data.retention,f=$$("#kf");if(!r||f.contains(document.activeElement))return;f.keepDays.value=r.keepDays;f.keepPerCase.value=r.keepPerCase;f.keepReviewed.checked=!!r.keepReviewed}
+$$("#kf").onsubmit=async e=>{e.preventDefault();const f=e.target;
+  try{const r=await api("PUT","/api/run-retention",{keepDays:+f.keepDays.value,keepPerCase:+f.keepPerCase.value,keepReviewed:f.keepReviewed.checked});
+    toast("Run history saved."+(r.deleted?" "+plural(r.deleted,"old run")+" deleted.":""));await refresh()}catch(err){toast("Could not save run history. "+err.message,"err")}};
+
+// What is running now: polled every 2 seconds while the page is in view
+let lastLive=null;
+function renderLive(l){const box=$$("#live");if(!l||(!l.case&&!l.suiteRun)){box.classList.add("hidden");return}
+  box.classList.remove("hidden");const pct=l.total?Math.round((l.step||0)/l.total*100):0;
+  box.replaceChildren(
+    el("div",{class:"row"},el("span",{class:"pulse","aria-hidden":"true"}),el("b",{},"Running now: "+(l.case?(l.suite?l.suite+" › ":"")+l.case:l.suiteRun.suite)),el("span",{class:"grow"}),
+      l.suiteRun?el("span",{class:"sub",style:"color:var(--rail-muted)"},"Case "+l.suiteRun.index+" of "+l.suiteRun.count+" in "+l.suiteRun.suite):null),
+    el("div",{style:"font-size:.875rem;color:var(--rail-muted)"},l.step?"Step "+l.step+" of "+l.total+": "+(l.caption||"")+(l.user&&l.user!=="admin"?", as "+l.user:""):"Opening Edge and signing in to CRM…"),
+    el("div",{class:"lmeter",role:"progressbar","aria-label":"Steps done","aria-valuemin":0,"aria-valuemax":100,"aria-valuenow":pct},el("i",{style:"width:"+pct+"%"})))}
+async function poll(){if(document.visibilityState!=="visible")return;
+  try{const r=await api("GET","/api/run-status"),was=lastLive,now=r.live;lastLive=now;data.live=now;renderLive(now);
+    const wasCase=was&&was.case?was.suite+"\n"+was.case:null,nowCase=now&&now.case?now.suite+"\n"+now.case:null;
+    if(wasCase!==nowCase){await refresh();
+      if(wasCase){const done=data.runs.find(x=>x.suite===was.suite&&x.case===was.case);if(done)toast("Finished: "+was.suite+" › "+was.case+(done.passed?" passed.":" failed."))}}}
+  catch{}}
+
+async function refresh(){data=await api("GET","/api/runs");suites();tree();bulkBar();fillKeep();renderLive(data.live);lastLive=lastLive??data.live}
+async function open(id,step,zoom){stop();run=await api("GET","/api/run?id="+id);index=Math.max(0,run.steps.findIndex(s=>s.n===step));if(zoom!=null)setOn("zoom",zoom);
+  $$("#empty").classList.add("hidden");$$("#view").classList.remove("hidden");$$("#side").classList.remove("hidden");$$("#sidehint").classList.add("hidden");
+  $$("#title").textContent=run.suite+" › "+run.case;$$("#status").replaceChildren(el("span",{class:"chip "+(run.passed?"pass":"fail")},run.passed?"Passed":"Failed"));
   const same=data.runs.filter(r=>r.suite===run.suite&&r.case===run.case);
-  $("#runs").replaceChildren(...same.map(r=>el("option",{value:r.id,selected:r.id===run.id},(r.passed?"✓ ":"✗ ")+r.startedAt.replace("T"," "))));
-  $("#meta").textContent=[run.organization,run.profile,(run.durationMs/1000).toFixed(1)+" s",run.steps.length+" of "+run.stepsTotal+" steps"].filter(Boolean).join(" · ");
+  $$("#runs").replaceChildren(...same.map(r=>el("option",{value:r.id,selected:r.id===run.id},(r.passed?"Passed ":"Failed ")+r.startedAt.replace("T"," "))));
+  $$("#meta").textContent=[run.organization,run.profile,(run.durationMs/1000).toFixed(1)+" s",run.steps.length+" of "+run.stepsTotal+" steps recorded"].filter(Boolean).join(", ");
   run.steps.forEach(s=>{if(s.before)picture(run.id,s.before);if(s.after)picture(run.id,s.after)});
   tree();show(false)}
 
-function list(){const box=$("#steps");box.replaceChildren(...run.steps.map((s,i)=>el("div",{class:"step"+(i===index?" on":""),onclick:()=>go(i)},
-  el("span",{class:"s "+(s.passed?"pass":"fail")},s.passed?"✓":"✗"),el("span",{class:"grow"},s.n+". "+s.caption,s.user!=="admin"?el("span",{class:"sub"}," ("+s.user+")"):null),s.review&&s.review.verdict?el("span",{class:s.review.verdict==="ok"?"pass":"fail",title:"Your review"},s.review.verdict==="ok"?"👍":"👎"):null)));
-  const on=box.querySelector(".on");if(on)on.scrollIntoView({block:"nearest"})}
+function list(){const box=$$("#steps");box.replaceChildren(...run.steps.map((s,i)=>el("button",{class:"step",type:"button","aria-current":i===index?"step":null,onclick:()=>go(i)},
+  el("span",{class:"s "+(s.passed?"pass":"fail"),"aria-hidden":"true"},s.passed?"✓":"✗"),el("span",{class:"sr"},s.passed?"Passed: ":"Failed: "),
+  el("span",{class:"grow"},s.n+". "+s.caption,s.user!=="admin"?el("span",{class:"sub"}," (as "+s.user+")"):null),
+  s.review&&s.review.verdict?el("span",{class:"chip "+(s.review.verdict==="ok"?"good":"bad")},s.review.verdict==="ok"?"Looks right":"Needs a fix"):null)));
+  const on=box.querySelector("[aria-current=step]");if(on)on.scrollIntoView({block:"nearest"})}
 
 function clearTimers(){timers.forEach(clearTimeout);timers=[]}
 const later=(ms,f)=>timers.push(setTimeout(f,ms));
@@ -105,23 +250,25 @@ let cursorAt={x:50,y:50};
 async function show(animate){
   clearTimers();const s=run.steps[index],mine=++shown,D=speed();if(!s)return;
   const W=run.viewport.w,H=run.viewport.h,b=s.box,pc=b&&{l:b.x/W*100,t:b.y/H*100,w:b.w/W*100,h:b.h/H*100};
-  list();$("#cap").className="cap"+(s.passed?"":" fail");$("#cap").textContent=s.n+". "+s.caption+(s.user!=="admin"?"  —  signed in as "+s.user:"")+(s.error?"  —  "+s.error:"");
-  $("#progress").style.width=(index+1)/run.steps.length*100+"%";
-  $("#ok").classList.toggle("on",s.review?.verdict==="ok");$("#wrong").classList.toggle("on",s.review?.verdict==="wrong");$("#comment").value=s.review?.comment||"";$("#saved").textContent="";
+  list();$$("#cap").className="cap"+(s.passed?"":" fail");
+  $$("#cap").replaceChildren(el("b",{},"Step "+s.n+" "+(s.passed?"passed":"failed")+". "),s.caption+(s.user!=="admin"?", signed in as "+s.user:"")+(s.error?". "+s.error:""));
+  const pct=(index+1)/run.steps.length*100;$$("#progress").style.width=pct+"%";$$("#barBox").setAttribute("aria-valuenow",Math.round(pct));
+  setOn("ok",s.review?.verdict==="ok");setOn("wrong",s.review?.verdict==="wrong");$$("#comment").value=s.review?.comment||"";$$("#saved").textContent="";
   history.replaceState(null,"","?t="+encodeURIComponent(token)+"#run="+run.id+"&step="+s.n);
   const two=animate&&s.before&&s.after,first=two?s.before:(s.after||s.before);
   const src=first?await picture(run.id,first):null,afterSrc=two?await picture(run.id,s.after):null;if(mine!==shown)return;
-  const world=$("#world");world.replaceChildren();if(src)world.append(el("img",{src,alt:s.caption}));else world.append(el("div",{class:"empty",style:"padding-top:25%"},"No picture for this step."));
+  const world=$$("#world");world.replaceChildren();if(src)world.append(el("img",{src,alt:s.caption}));else world.append(el("div",{class:"nopic"},"This step has no picture."));
+  $$("#stage").setAttribute("aria-label","Screen for step "+s.n+": "+s.caption);
   zoomTo(pc);
   if(!pc)return;
-  const label=s.kind==="click"?"Click":s.kind==="fill"?"Type: "+(s.value||"(empty)"):s.kind==="check"?(s.passed?"✓ ":"✗ ")+s.caption:s.caption;
+  const label=s.kind==="click"?"Click":s.kind==="fill"?"Type: "+(s.value||"(empty)"):s.kind==="check"?(s.passed?"Check passed: ":"Check failed: ")+s.caption:s.caption;
   const box=el("div",{class:"box",style:`left:${pc.l}%;top:${pc.t}%;width:${pc.w}%;height:${pc.h}%`});
   if(s.kind==="check"&&!s.passed)box.style.borderColor="var(--bad)";
   const tag=el("div",{class:"tag",style:`left:${Math.min(pc.l,70)}%;top:${pc.t>7?pc.t:pc.t+pc.h}%;transform:translateY(${pc.t>7?"calc(-100% - 7px)":"7px"})`},label);
   world.append(box,tag);
   if(s.kind!=="click"&&s.kind!=="fill")return;
   const target={x:pc.l+pc.w/2,y:pc.t+pc.h/2};
-  const cursor=el("div",{class:"cursor"});cursor.innerHTML='<svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 2l15 12.5-6.6.6 3.8 7-3.2 1.6-3.7-7.2L4 21z" fill="#fff" stroke="#000" stroke-width="1.4"/></svg>';
+  const cursor=el("div",{class:"cursor"});cursor.innerHTML='<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M4 2l15 12.5-6.6.6 3.8 7-3.2 1.6-3.7-7.2L4 21z" fill="#fff" stroke="#000" stroke-width="1.4"/></svg>';
   cursor.style.left=(animate?cursorAt.x:target.x)+"%";cursor.style.top=(animate?cursorAt.y:target.y)+"%";cursor.style.setProperty("--move",(animate?D*0.3:0)+"ms");
   world.append(cursor);cursorAt=target;
   if(!animate)return;
@@ -131,49 +278,53 @@ async function show(animate){
   if(s.kind==="fill"){const v=s.value||"(empty)";for(let i=1;i<=v.length&&i<=60;i++)later(D*0.35+i*(D*0.25/Math.min(v.length,60)),()=>tag.textContent="Type: "+v.slice(0,i<60?i:v.length))}
   if(afterSrc)later(D*0.68,()=>{const img=world.querySelector("img");if(img)img.src=afterSrc;if(s.kind==="click"){box.remove();tag.textContent="After the click"}});
 }
-function zoomTo(pc){const world=$("#world");if(!pc||!$("#zoom").classList.contains("on")){world.style.transform="none";return}
+function zoomTo(pc){const world=$$("#world");if(!pc||!isOn("zoom")){world.style.transform="none";return}
   const k=Math.max(1,Math.min(2.6,45/Math.max(pc.w,pc.h*1.6))),cx=pc.l+pc.w/2,cy=pc.t+pc.h/2,clamp=v=>Math.min(0,Math.max(100-100*k,v));
   world.style.transform=`translate(${clamp(50-cx*k)}%,${clamp(50-cy*k)}%) scale(${k})`}
 
-function setPlaying(v){playing=v;$("#play").textContent=v?"⏸ Pause":"▶ Play";$("#play").classList.toggle("on",v)}
+function setPlaying(v){playing=v;$$("#play").textContent=v?"Pause":"Play";$$("#play").classList.toggle("primary",!v);$$("#play").classList.toggle("on",v)}
 function stop(){setPlaying(false);clearTimers()}
 async function step(){await show(true);later(speed(),async()=>{const s=run.steps[index];
-  if(!s.passed&&$("#stopFail").classList.contains("on")){setPlaying(false);return}
+  if(!s.passed&&isOn("stopFail")){setPlaying(false);return}
   if(index<run.steps.length-1){index++;step();return}
-  if($("#auto").classList.contains("on")){const all=cases().filter(c=>c.suite===run.suite&&c.runs.length),i=all.findIndex(c=>c.name===run.case);if(i>=0&&i<all.length-1){await open(all[i+1].runs[0].id,1);setPlaying(true);step();return}}
+  if(isOn("auto")){const all=cases().filter(c=>c.suite===run.suite&&c.runs.length),i=all.findIndex(c=>c.name===run.case);if(i>=0&&i<all.length-1){await open(all[i+1].runs[0].id,1);setPlaying(true);step();return}}
   setPlaying(false)})}
 function play(){if(!run)return;if(playing){stop();return}if(index>=run.steps.length-1)index=0;setPlaying(true);step()}
 function go(i){if(!run)return;stop();index=Math.max(0,Math.min(run.steps.length-1,i));show(false)}
-function nextFailure(){if(!run)return;const i=run.steps.findIndex((s,n)=>n>index&&!s.passed);go(i<0?run.steps.findIndex(s=>!s.passed)>=0?run.steps.findIndex(s=>!s.passed):index:i)}
+function nextFailure(){if(!run)return;const i=run.steps.findIndex((s,n)=>n>index&&!s.passed);if(i>=0)return go(i);const f=run.steps.findIndex(s=>!s.passed);if(f>=0)go(f);else toast("Every step in this run passed.")}
 
-async function review(verdict){if(!run)return;const s=run.steps[index],comment=$("#comment").value;
-  try{await api("POST","/api/run-review",{id:run.id,step:s.n,verdict,comment});s.review=verdict||comment?{verdict,comment}:undefined;list();$("#ok").classList.toggle("on",verdict==="ok");$("#wrong").classList.toggle("on",verdict==="wrong");$("#saved").textContent="Saved";refresh()}catch(e){$("#saved").textContent=e.message}}
+async function review(verdict){if(!run)return;const s=run.steps[index],comment=$$("#comment").value;
+  try{await api("POST","/api/run-review",{id:run.id,step:s.n,verdict,comment});s.review=verdict||comment?{verdict,comment}:undefined;list();setOn("ok",verdict==="ok");setOn("wrong",verdict==="wrong");$$("#saved").textContent="Saved for step "+s.n+".";refresh()}catch(e){$$("#saved").textContent="Could not save. "+e.message}}
 const current=()=>run&&run.steps[index].review?.verdict||"";
-$("#ok").onclick=()=>{stop();review(current()==="ok"?"":"ok")};$("#wrong").onclick=()=>{stop();review(current()==="wrong"?"":"wrong")};$("#saveNote").onclick=()=>review(current());
-$("#comment").onfocus=stop;
-$("#play").onclick=play;$("#first").onclick=()=>go(0);$("#prev").onclick=()=>go(index-1);$("#next").onclick=()=>go(index+1);$("#fail").onclick=nextFailure;
-for(const id of["zoom","stopFail","auto"]){const b=$("#"+id);if(prefs[id]!=null)b.classList.toggle("on",prefs[id]);b.onclick=()=>{b.classList.toggle("on");prefs[id]=b.classList.contains("on");keep();if(id==="zoom"&&run)show(false)}}
-if(prefs.speed!=null)$("#speed").value=prefs.speed;
-$("#speed").oninput=()=>{prefs.speed=+$("#speed").value;keep();$("#speedName").textContent=SPEEDS[prefs.speed][0]};$("#speedName").textContent=SPEEDS[+$("#speed").value][0];
-$("#runs").onchange=e=>open(e.target.value,1);
-$("#link").onclick=async()=>{try{await navigator.clipboard.writeText(location.href);$("#link").textContent="Copied"}catch{prompt("Copy this link",location.href)}setTimeout(()=>$("#link").textContent="Copy link",1500)};
-$("#gif").onclick=async()=>{if(!run)return;const b=$("#gif");b.disabled=true;b.textContent="Making GIF…";
+$$("#ok").onclick=()=>{stop();review(current()==="ok"?"":"ok")};$$("#wrong").onclick=()=>{stop();review(current()==="wrong"?"":"wrong")};$$("#saveNote").onclick=()=>review(current());
+$$("#comment").onfocus=stop;
+$$("#play").onclick=play;$$("#first").onclick=()=>go(0);$$("#prev").onclick=()=>go(index-1);$$("#next").onclick=()=>go(index+1);$$("#fail").onclick=nextFailure;
+for(const id of["zoom","stopFail","auto"]){if(prefs[id]!=null)setOn(id,prefs[id]);$$("#"+id).onclick=()=>{setOn(id,!isOn(id));prefs[id]=isOn(id);keep();if(id==="zoom"&&run)show(false)}}
+if(prefs.speed!=null)$$("#speed").value=prefs.speed;
+$$("#speed").oninput=()=>{prefs.speed=+$$("#speed").value;keep();$$("#speedName").textContent=SPEEDS[prefs.speed][0]};$$("#speedName").textContent=SPEEDS[+$$("#speed").value][0];
+$$("#runs").onchange=e=>open(e.target.value,1);
+$$("#link").onclick=async()=>{try{await navigator.clipboard.writeText(location.href);toast("Link copied. It opens this step.")}catch{prompt("Copy this link",location.href)}};
+$$("#gif").onclick=async()=>{if(!run)return;const b=$$("#gif");b.setAttribute("aria-busy","true");b.textContent="Making GIF…";
   try{const r=await fetch("/api/run-gif?id="+run.id,{headers:{"X-Manager-Token":token}});if(!r.ok)throw new Error((await r.json()).error||r.status);
-    const a=el("a",{href:URL.createObjectURL(await r.blob()),download:(run.suite+" - "+run.case+" - "+run.id).replace(/[^\p{L}\p{N} ._-]/gu,"")+".gif"});document.body.append(a);a.click();a.remove()}
-  catch(e){alert("Could not make the GIF: "+e.message)}finally{b.disabled=false;b.textContent="Download GIF"}};
-$("#del").onclick=async()=>{if(!run||!confirm("Delete this run and its pictures?"))return;stop();await api("DELETE","/api/runs",{id:run.id});run=null;$("#view").classList.add("hidden");$("#side").classList.add("hidden");$("#empty").classList.remove("hidden");refresh()};
-$("#q").oninput=tree;
-document.addEventListener("keydown",e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;const k=e.key;
-  if(k===" "){e.preventDefault();play()}else if(k==="ArrowRight")go(index+1);else if(k==="ArrowLeft")go(index-1);else if(k==="Home")go(0);else if(k==="End"&&run)go(run.steps.length-1);else if(k==="f"||k==="F")nextFailure();else if(k==="z"||k==="Z")$("#zoom").click()});
+    const a=el("a",{href:URL.createObjectURL(await r.blob()),download:(run.suite+" - "+run.case+" - "+run.id).replace(/[^\p{L}\p{N} ._-]/gu,"")+".gif"});document.body.append(a);a.click();a.remove();toast("GIF downloaded. It shows real record data, so share it with care.")}
+  catch(e){toast("Could not make the GIF. "+e.message,"err")}finally{b.removeAttribute("aria-busy");b.textContent="Download GIF"}};
+$$("#del").onclick=async()=>{if(!run||!await ask("Delete this run?","The run and its pictures are removed for good. The test case stays and can be run again.","Delete run"))return;stop();
+  try{await api("DELETE","/api/runs",{id:run.id});run=null;$$("#view").classList.add("hidden");$$("#side").classList.add("hidden");$$("#sidehint").classList.remove("hidden");$$("#empty").classList.remove("hidden");toast("Run deleted.");refresh()}catch(e){toast("Could not delete the run. "+e.message,"err")}};
+$$("#q").oninput=tree;$$("#suiteSel").onchange=tree;
+$$("#selMode").onclick=()=>setSelecting(!selecting);$$("#bulkCancel").onclick=()=>setSelecting(false);$$("#bulkDel").onclick=bulkDelete;
+document.addEventListener("keydown",e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||e.target.closest("dialog")||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key;
+  if(k===" "&&e.target.tagName!=="BUTTON"){e.preventDefault();play()}else if(k==="ArrowRight")go(index+1);else if(k==="ArrowLeft")go(index-1);else if(k==="Home")go(0);else if(k==="End"&&run)go(run.steps.length-1);else if(k==="f"||k==="F")nextFailure();else if(k==="z"||k==="Z")$$("#zoom").click()});
 
 // Links: #run=<id>&step=<n>&zoom=1, or #suite=<name>&case=<name> for the latest run of a case.
 async function follow(){const h=new URLSearchParams(location.hash.slice(1));let id=h.get("run");
   if(!id&&h.get("case")){const r=data.runs.find(r=>r.case===h.get("case")&&(!h.get("suite")||r.suite===h.get("suite")));id=r&&r.id}
-  if(!id&&h.get("suite")){$("#q").value=h.get("suite");tree()}
-  if(id)try{await open(id,+h.get("step")||1,h.has("zoom")?h.get("zoom")==="1":null)}catch(e){$("#empty").textContent=e.message}}
+  if(!id&&h.get("suite")){$$("#q").value=h.get("suite");tree()}
+  if(id)try{await open(id,+h.get("step")||1,h.has("zoom")?h.get("zoom")==="1":null)}catch(e){$$("#empty").querySelector("p").textContent="This run could not be opened. "+e.message}}
 window.addEventListener("hashchange",follow);
-refresh().then(follow).catch(e=>$("#empty").textContent=e.message);
-setInterval(()=>{if(!playing&&document.visibilityState==="visible")refresh().catch(()=>{})},15000);
+strip();
+refresh().then(follow).catch(e=>{$$("#empty").replaceChildren(el("h2",{},"Test runs did not load"),el("p",{},e.message),el("button",{class:"btn primary",type:"button",onclick:()=>location.reload()},"Try again"))});
+setInterval(()=>{if(!playing&&!selecting&&document.visibilityState==="visible")refresh().catch(()=>{})},15000);
+setInterval(poll,2000);
 </script>
 </body>
 </html>

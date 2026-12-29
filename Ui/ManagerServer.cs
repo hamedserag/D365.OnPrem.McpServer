@@ -195,14 +195,21 @@ namespace D365.OnPrem.McpServer.Ui
                 case "PUT /api/profiles": return SaveProfile(body);
                 case "DELETE /api/profiles": return DeleteProfile(Str(body, "name"));
                 case "POST /api/profiles/test": return TestProfile(body);
-                case "GET /api/runs": return new JObject { ["runs"] = _runs.List(), ["tests"] = _runs.Tests() };
+                case "GET /api/runs":
+                    _runs.ExpireIfDue();
+                    return new JObject { ["runs"] = _runs.List(), ["tests"] = _runs.Tests(), ["live"] = _runs.Live(), ["retention"] = _runs.Retention() };
+                case "GET /api/run-status": return new JObject { ["live"] = _runs.Live() };
+                case "PUT /api/run-retention":
+                    return _runs.SetRetention((int?)body["keepDays"] ?? 30, (int?)body["keepPerCase"] ?? 10, (bool?)body["keepReviewed"] ?? true);
                 case "GET /api/run": return _runs.Get(req.QueryString["id"]);
                 case "POST /api/run-review":
                     _runs.SetReview(Str(body, "id"), (int?)body["step"] ?? 0, (string)body["verdict"] ?? "", (string)body["comment"]);
                     return new JObject { ["ok"] = true };
                 case "DELETE /api/runs":
+                    // One run ({"id"}) or several ({"ids":[...]}), for the player's bulk delete.
+                    if (body["ids"] is JArray ids) return new JObject { ["ok"] = true, ["deleted"] = _runs.DeleteMany(ids.Select(i => (string)i)) };
                     _runs.Delete(Str(body, "id"));
-                    return new JObject { ["ok"] = true };
+                    return new JObject { ["ok"] = true, ["deleted"] = 1 };
                 case "PUT /api/test-users": return SaveTestUser(body);
                 case "DELETE /api/test-users": return DeleteTestUser(Str(body, "profile"), Str(body, "key"));
                 case "POST /api/active": return SetActive(Str(body, "name"));
@@ -448,8 +455,11 @@ namespace D365.OnPrem.McpServer.Ui
             res.OutputStream.Close();
         }
 
-        private static readonly Lazy<string> Page = new Lazy<string>(() => Resource("manager.html"));
-        private static readonly Lazy<string> Player = new Lazy<string>(() => Resource("player.html"));
+        private static readonly Lazy<string> Page = new Lazy<string>(() => WithTheme(Resource("manager.html")));
+        private static readonly Lazy<string> Player = new Lazy<string>(() => WithTheme(Resource("player.html")));
+
+        // Both pages share one stylesheet; it is placed inline because the pages are served with style-src 'unsafe-inline' only.
+        private static string WithTheme(string html) => html.Replace("/*@theme*/", Resource("theme.css"));
 
         private static string Resource(string name)
         {

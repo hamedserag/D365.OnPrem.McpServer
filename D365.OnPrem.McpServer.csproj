@@ -43,6 +43,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Ui\manager.html" LogicalName="manager.html" />
     <EmbeddedResource Include="Ui\player.html" LogicalName="player.html" />
+    <EmbeddedResource Include="Ui\theme.css" LogicalName="theme.css" />
   </ItemGroup>
 
   <Target Name="CopySolutionPackager" AfterTargets="Build">

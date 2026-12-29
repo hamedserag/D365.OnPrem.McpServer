@@ -123,8 +123,12 @@ namespace D365.OnPrem.McpServer.Tools
                 var cases = _runs.Tests().Where(t => string.Equals((string)t["suite"], suite.Trim(), StringComparison.OrdinalIgnoreCase))
                     .Select(t => (string)t["case"]).ToList();
                 if (cases.Count == 0) throw new ArgumentException($"Suite '{suite}' has no saved cases.");
-                var outcomes = new JArray(cases.Select(c =>
+                JArray outcomes;
+                try
                 {
+                outcomes = new JArray(cases.Select((c, index) =>
+                {
+                    _runs.LiveSuite(suite.Trim(), index + 1, cases.Count);
                     try
                     {
                         var one = RunOne(c, JObject.Parse(File.ReadAllText(TestFile(c, mustExist: true))), show, timeout, record);
@@ -132,6 +136,8 @@ namespace D365.OnPrem.McpServer.Tools
                     }
                     catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException) { return new JObject { ["Case"] = c, ["Passed"] = false, ["Error"] = ex.Message }; }
                 }));
+                }
+                finally { _runs.LiveSuite(null, 0, 0); }
                 return new JObject
                 {
                     ["Suite"] = suite.Trim(), ["Passed"] = outcomes.Count(o => (bool)o["Passed"]), ["Total"] = outcomes.Count,
@@ -159,9 +165,20 @@ namespace D365.OnPrem.McpServer.Tools
             var users = TestUsers(settings, steps);
             var recorder = record ? new UiRecorder(_runs, UiRunStore.SuiteOf(definition), string.IsNullOrWhiteSpace(name) ? "Unsaved test" : name.Trim(),
                 settings.ProfileName, Uri.TryCreate(settings.Url, UriKind.Absolute, out var u) ? u.Host : null) : null;
-            var result = Execute(settings, users, (string)definition["appId"], steps, show, timeout, recorder).GetAwaiter().GetResult();
-            Conn.Activity?.Write(settings.ProfileName, "UI test", name ?? "(unsaved)", (bool)result["Passed"], (string)result["Error"], null);
-            return result;
+            if (recorder != null) recorder.Total = steps.Count;
+            // The player shows this as "Running now" until the run ends, however it ends.
+            _runs.LiveCase(new JObject
+            {
+                ["suite"] = UiRunStore.SuiteOf(definition), ["case"] = string.IsNullOrWhiteSpace(name) ? "Unsaved test" : name.Trim(),
+                ["step"] = 0, ["total"] = steps.Count, ["startedAt"] = DateTime.Now.ToString("s"), ["profile"] = settings.ProfileName
+            });
+            try
+            {
+                var result = Execute(settings, users, (string)definition["appId"], steps, show, timeout, recorder).GetAwaiter().GetResult();
+                Conn.Activity?.Write(settings.ProfileName, "UI test", name ?? "(unsaved)", (bool)result["Passed"], (string)result["Error"], null);
+                return result;
+            }
+            finally { _runs.LiveCase(null); }
         }
 
         /// <summary>Sign-in settings of each test user the steps name; fails before the browser starts if one is missing.</summary>
