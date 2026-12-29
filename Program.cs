@@ -66,6 +66,7 @@ JSON conventions:
                 });
                 builder.Services.AddSingleton<BackupStore>();
                 builder.Services.AddSingleton<ActivityLog>();
+                builder.Services.AddSingleton<ToolInsights>();
                 builder.Services.AddSingleton(sp => new CrmConnection(sp.GetRequiredService<CrmSettings>())
                 {
                     Backups = sp.GetRequiredService<BackupStore>(),
@@ -88,7 +89,23 @@ JSON conventions:
                         o.ServerInstructions = Instructions;
                     })
                     .WithStdioServerTransport()
-                    .WithToolsFromAssembly();
+                    .WithToolsFromAssembly()
+                    // Every tool call: distinct errors and result sizes go to insights.json, for improving the tools.
+                    .WithRequestFilters(f => f.AddCallToolFilter(next => async (ctx, ct) =>
+                    {
+                        var insights = ctx.Services?.GetService<ToolInsights>();
+                        try
+                        {
+                            var result = await next(ctx, ct);
+                            insights?.Record(ctx.Params, result, null);
+                            return result;
+                        }
+                        catch (Exception ex) when (!(ex is OperationCanceledException))
+                        {
+                            insights?.Record(ctx.Params, null, ex);
+                            throw;
+                        }
+                    }));
                 // D365_TOOLS can publish a subset (e.g. "lite" for small local models).
                 builder.Services.AddSingleton<Microsoft.Extensions.Options.IPostConfigureOptions<ModelContextProtocol.Server.McpServerOptions>, D365.OnPrem.McpServer.Tools.ToolFilter>();
 
