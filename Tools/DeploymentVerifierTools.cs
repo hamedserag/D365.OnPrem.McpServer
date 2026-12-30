@@ -27,7 +27,7 @@ namespace D365.OnPrem.McpServer.Tools
         [Description("Check that a deployment arrived intact: compare the components of one or more solutions between two profiles (e.g. DEV and UAT). " +
                      "Compares entities, columns, option sets, relationships, security role privileges, forms, views, processes (XAML), web resources and " +
                      "plugin assemblies (content hashes), plugin types, steps and images, site maps, apps, effective ribbons, currencies and optional " +
-                     "configuration data. Statuses: PASS, MISMATCH (with the differing fields), MISSING, EXTRA, UNVERIFIED, SKIPPED. Read-only on both sides.")]
+                     "configuration data. Statuses: PASS, MISMATCH (with the differing fields), MISSING, EXTRA, UNVERIFIED, SKIPPED. Components whose GUIDs differ between the organizations are matched by name. See the actual differences of one component with diff_component. Read-only on both sides.")]
         public string VerifyDeployment(
             [Description("Source profile name (or 'active').")] string sourceProfile,
             [Description("Target profile name (or 'active').")] string targetProfile,
@@ -138,7 +138,9 @@ namespace D365.OnPrem.McpServer.Tools
                 md.Append($"- **{f["status"]}** {f["module"]} · {f["name"]}{detail}{err}\n");
             }
             if (findings.Count > 300) md.Append($"- … {findings.Count - 300} more in the JSON report.\n");
-            md.Append("\nNotes: XML and binary content are compared by normalized hash (no element-level diff). Matching solution membership does not prove identical runtime behaviour; secure configuration, data and server settings are not compared.\n");
+            var byName = rows.Count(r => r["targetId"]?.Type == JTokenType.String);
+            if (byName > 0) md.Append($"\n{byName} components have another GUID in the target and were matched by name.\n");
+            md.Append("\nNotes: use diff_component to see what differs inside a form, view, process, web resource or ribbon. XML and binary content are compared by normalized hash. Matching solution membership does not prove identical runtime behaviour; secure configuration, data and server settings are not compared.\n");
 
             var path = OutPath(reportPath, $"DeploymentVerification_{DateTime.Now:yyyyMMdd-HHmm}.md");
             File.WriteAllText(path, md.ToString(), new UTF8Encoding(false));

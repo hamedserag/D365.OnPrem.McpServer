@@ -34,7 +34,7 @@ namespace D365.OnPrem.McpServer.Analysis
         };
 
         // entity, columns, xml columns (hashed after normalization), binary columns (hashed)
-        private static readonly Dictionary<int, (string Entity, string[] Columns, string[] Xml, string[] Binary)> Specs = new Dictionary<int, (string, string[], string[], string[])>
+        internal static readonly Dictionary<int, (string Entity, string[] Columns, string[] Xml, string[] Binary)> Specs = new Dictionary<int, (string, string[], string[], string[])>
         {
             [62] = ("sitemap", new[] { "sitemapname", "sitemapxml" }, new[] { "sitemapxml" }, new string[0]),
             [80] = ("appmodule", new[] { "name", "uniquename" }, new string[0], new string[0]),
@@ -90,6 +90,7 @@ namespace D365.OnPrem.McpServer.Analysis
             var scopes = new JObject();
             var ids = new Dictionary<string, (int Type, Guid Id, List<string> Solutions)>();
             var entities = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            var names = new PortableNames(c);
             var types = new HashSet<int>(((JArray)p["types"]).Select(t => (int)t));
             void Add(string id, string module, JToken data, string error) => items.Add(new JObject { ["id"] = id, ["module"] = module, ["data"] = data, ["error"] = error });
             void Guard(string id, string module, Func<JToken> fn)
@@ -129,95 +130,8 @@ namespace D365.OnPrem.McpServer.Analysis
                 var (t, id, _) = kv.Value;
                 var module = Modules.TryGetValue(t, out var mod) ? mod : "Unsupported components";
                 if (Modules.ContainsKey(t) && !types.Contains(t)) { Add(kv.Key, module, null, "Excluded by profile"); continue; }
-                switch (t)
-                {
-                    case 1:
-                        Guard(kv.Key, module, () =>
-                        {
-                            var e = c.Execute<RetrieveEntityResponse>(new RetrieveEntityRequest { MetadataId = id, EntityFilters = EntityFilters.Entity | EntityFilters.Attributes, RetrieveAsIfPublished = false }).EntityMetadata;
-                            entities.Add(e.LogicalName);
-                            return new JObject
-                            {
-                                ["logicalName"] = e.LogicalName, ["schemaName"] = e.SchemaName, ["ownership"] = e.OwnershipType?.ToString(), ["activity"] = e.IsActivity,
-                                ["attributes"] = new JArray(e.Attributes.OrderBy(a => a.LogicalName, StringComparer.Ordinal).Select(a => new JObject { ["name"] = a.LogicalName, ["type"] = a.AttributeType?.ToString(), ["required"] = a.RequiredLevel?.Value.ToString() }))
-                            };
-                        });
-                        continue;
-                    case 2:
-                        Guard(kv.Key, module, () =>
-                        {
-                            var a = c.Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest { MetadataId = id, RetrieveAsIfPublished = false }).AttributeMetadata;
-                            return new JObject { ["entity"] = a.EntityLogicalName, ["name"] = a.LogicalName, ["type"] = a.AttributeType?.ToString(), ["required"] = a.RequiredLevel?.Value.ToString(), ["custom"] = a.IsCustomAttribute };
-                        });
-                        continue;
-                    case 9:
-                        Guard(kv.Key, module, () =>
-                        {
-                            var o = c.Execute<RetrieveOptionSetResponse>(new RetrieveOptionSetRequest { MetadataId = id, RetrieveAsIfPublished = false }).OptionSetMetadata;
-                            var opts = (o as OptionSetMetadata)?.Options ?? throw new InvalidOperationException("Missing metadata: options");
-                            return new JObject
-                            {
-                                ["name"] = o.Name,
-                                ["options"] = new JArray(opts.OrderBy(x => x.Value).Select(x => new JObject
-                                {
-                                    ["value"] = x.Value,
-                                    ["labels"] = new JArray((x.Label?.LocalizedLabels ?? new LocalizedLabelCollection()).OrderBy(l => l.LanguageCode).Select(l => new JObject { ["language"] = l.LanguageCode, ["label"] = l.Label }))
-                                }))
-                            };
-                        });
-                        continue;
-                    case 10:
-                        Guard(kv.Key, module, () =>
-                        {
-                            var r = c.Execute<RetrieveRelationshipResponse>(new RetrieveRelationshipRequest { MetadataId = id, RetrieveAsIfPublished = false }).RelationshipMetadata;
-                            if (r is OneToManyRelationshipMetadata o)
-                                return new JObject
-                                {
-                                    ["name"] = o.SchemaName, ["type"] = "OneToManyRelationshipMetadata", ["referenced"] = o.ReferencedEntity, ["referencing"] = o.ReferencingEntity, ["attribute"] = o.ReferencingAttribute,
-                                    ["cascade"] = o.CascadeConfiguration == null ? null : new JObject
-                                    {
-                                        ["Assign"] = o.CascadeConfiguration.Assign?.ToString(), ["Delete"] = o.CascadeConfiguration.Delete?.ToString(), ["Merge"] = o.CascadeConfiguration.Merge?.ToString(),
-                                        ["Reparent"] = o.CascadeConfiguration.Reparent?.ToString(), ["Share"] = o.CascadeConfiguration.Share?.ToString(), ["Unshare"] = o.CascadeConfiguration.Unshare?.ToString()
-                                    }
-                                };
-                            var n = (ManyToManyRelationshipMetadata)r;
-                            return new JObject { ["name"] = n.SchemaName, ["type"] = "ManyToManyRelationshipMetadata", ["entity1"] = n.Entity1LogicalName, ["entity2"] = n.Entity2LogicalName, ["intersect"] = n.IntersectEntityName };
-                        });
-                        continue;
-                    case 20:
-                        Guard(kv.Key, module, () =>
-                        {
-                            var role = c.Retrieve("role", id, new ColumnSet("name"));
-                            var privs = c.Execute<RetrieveRolePrivilegesRoleResponse>(new RetrieveRolePrivilegesRoleRequest { RoleId = id }).RolePrivileges;
-                            return new JObject
-                            {
-                                ["name"] = role.GetAttributeValue<string>("name"),
-                                ["privileges"] = new JArray(privs.OrderBy(x => x.PrivilegeId.ToString()).Select(x => new JObject { ["id"] = x.PrivilegeId.ToString().ToLowerInvariant(), ["depth"] = (int)x.Depth }))
-                            };
-                        });
-                        continue;
-                }
-                if (!Specs.TryGetValue(t, out var spec)) { Add(kv.Key, module, null, $"Component type {t} is not supported"); continue; }
-                Guard(kv.Key, module, () =>
-                {
-                    var r = c.Retrieve(spec.Entity, id, new ColumnSet(spec.Columns));
-                    var data = new JObject();
-                    foreach (var col in spec.Columns)
-                    {
-                        var v = r.Contains(col) ? r[col] : null;
-                        if (spec.Binary.Contains(col)) data[col + "Sha256"] = v is string b64 && b64.Length > 0 ? Sha256(Convert.FromBase64String(b64)) : throw new InvalidOperationException("Content unavailable");
-                        else if (spec.Xml.Contains(col)) data[col + "Sha256"] = v is string x && x.Length > 0 ? Sha256(Encoding.UTF8.GetBytes(NormalizeXml(x))) : null;
-                        else data[col] = Plain(v);
-                    }
-                    if ((t == 24 || t == 60) && r.GetAttributeValue<string>("objecttypecode") is string otc && Ident.IsMatch(otc) && otc != "none") entities.Add(otc);
-                    if (t == 29 && r.GetAttributeValue<OptionSetValue>("category")?.Value == 4)
-                    {
-                        var sq = new QueryExpression("processstage") { ColumnSet = new ColumnSet("stagename", "stagecategory") };
-                        sq.Criteria.AddCondition("processid", ConditionOperator.Equal, id);
-                        data["stages"] = new JArray(c.RetrieveAll(sq).OrderBy(s => s.Id.ToString()).Select(s => new JObject { ["id"] = s.Id.ToString().ToLowerInvariant(), ["name"] = s.GetAttributeValue<string>("stagename"), ["category"] = s.GetAttributeValue<OptionSetValue>("stagecategory")?.Value }));
-                    }
-                    return data;
-                });
+                if (!Modules.ContainsKey(t)) { Add(kv.Key, module, null, $"Component type {t} is not supported"); continue; }
+                Guard(kv.Key, module, () => ReadComponent(c, t, id, names, entities));
             }
 
             if ((bool?)p["ribbons"] == true)
@@ -272,6 +186,91 @@ namespace D365.OnPrem.McpServer.Analysis
             };
         }
 
+        /// <summary>Reads what is compared for one component. <paramref name="entities"/> collects the tables whose ribbons belong to it.</summary>
+        public static JToken ReadComponent(CrmConnection c, int t, Guid id, PortableNames names, ISet<string> entities = null)
+        {
+            switch (t)
+            {
+                case 1:
+                    {
+                        var e = c.Execute<RetrieveEntityResponse>(new RetrieveEntityRequest { MetadataId = id, EntityFilters = EntityFilters.Entity | EntityFilters.Attributes, RetrieveAsIfPublished = false }).EntityMetadata;
+                        entities?.Add(e.LogicalName);
+                        return new JObject
+                        {
+                            ["logicalName"] = e.LogicalName, ["schemaName"] = e.SchemaName, ["ownership"] = e.OwnershipType?.ToString(), ["activity"] = e.IsActivity,
+                            ["attributes"] = new JArray(e.Attributes.OrderBy(a => a.LogicalName, StringComparer.Ordinal).Select(a => new JObject { ["name"] = a.LogicalName, ["type"] = a.AttributeType?.ToString(), ["required"] = a.RequiredLevel?.Value.ToString() }))
+                        };
+                    }
+                case 2:
+                    {
+                        var a = c.Execute<RetrieveAttributeResponse>(new RetrieveAttributeRequest { MetadataId = id, RetrieveAsIfPublished = false }).AttributeMetadata;
+                        return new JObject { ["entity"] = a.EntityLogicalName, ["name"] = a.LogicalName, ["type"] = a.AttributeType?.ToString(), ["required"] = a.RequiredLevel?.Value.ToString(), ["custom"] = a.IsCustomAttribute };
+                    }
+                case 9:
+                    {
+                        var o = c.Execute<RetrieveOptionSetResponse>(new RetrieveOptionSetRequest { MetadataId = id, RetrieveAsIfPublished = false }).OptionSetMetadata;
+                        var opts = (o as OptionSetMetadata)?.Options ?? throw new InvalidOperationException("Missing metadata: options");
+                        return new JObject
+                        {
+                            ["name"] = o.Name,
+                            ["options"] = new JArray(opts.OrderBy(x => x.Value).Select(x => new JObject
+                            {
+                                ["value"] = x.Value,
+                                ["labels"] = new JArray((x.Label?.LocalizedLabels ?? new LocalizedLabelCollection()).OrderBy(l => l.LanguageCode).Select(l => new JObject { ["language"] = l.LanguageCode, ["label"] = l.Label }))
+                            }))
+                        };
+                    }
+                case 10:
+                    {
+                        var r = c.Execute<RetrieveRelationshipResponse>(new RetrieveRelationshipRequest { MetadataId = id, RetrieveAsIfPublished = false }).RelationshipMetadata;
+                        if (r is OneToManyRelationshipMetadata o)
+                            return new JObject
+                            {
+                                ["name"] = o.SchemaName, ["type"] = "OneToManyRelationshipMetadata", ["referenced"] = o.ReferencedEntity, ["referencing"] = o.ReferencingEntity, ["attribute"] = o.ReferencingAttribute,
+                                ["cascade"] = o.CascadeConfiguration == null ? null : new JObject
+                                {
+                                    ["Assign"] = o.CascadeConfiguration.Assign?.ToString(), ["Delete"] = o.CascadeConfiguration.Delete?.ToString(), ["Merge"] = o.CascadeConfiguration.Merge?.ToString(),
+                                    ["Reparent"] = o.CascadeConfiguration.Reparent?.ToString(), ["Share"] = o.CascadeConfiguration.Share?.ToString(), ["Unshare"] = o.CascadeConfiguration.Unshare?.ToString()
+                                }
+                            };
+                        var n = (ManyToManyRelationshipMetadata)r;
+                        return new JObject { ["name"] = n.SchemaName, ["type"] = "ManyToManyRelationshipMetadata", ["entity1"] = n.Entity1LogicalName, ["entity2"] = n.Entity2LogicalName, ["intersect"] = n.IntersectEntityName };
+                    }
+                case 20:
+                    {
+                        var role = c.Retrieve("role", id, new ColumnSet("name"));
+                        var privs = c.Execute<RetrieveRolePrivilegesRoleResponse>(new RetrieveRolePrivilegesRoleRequest { RoleId = id }).RolePrivileges;
+                        return new JObject
+                        {
+                            ["name"] = role.GetAttributeValue<string>("name"),
+                            ["privilegeNames"] = new JArray(privs.Select(x => names.Privilege(x.PrivilegeId) + ":" + (int)x.Depth).OrderBy(x => x, StringComparer.Ordinal)),
+                            ["privileges"] = new JArray(privs.OrderBy(x => x.PrivilegeId.ToString()).Select(x => new JObject { ["id"] = x.PrivilegeId.ToString().ToLowerInvariant(), ["depth"] = (int)x.Depth }))
+                        };
+                    }
+            }
+            if (!Specs.TryGetValue(t, out var spec)) throw new ArgumentException($"Component type {t} is not supported");
+            {
+                var r = c.Retrieve(spec.Entity, id, new ColumnSet(spec.Columns));
+                var data = new JObject();
+                foreach (var col in spec.Columns)
+                {
+                    var v = r.Contains(col) ? r[col] : null;
+                    if (spec.Binary.Contains(col)) data[col + "Sha256"] = v is string b64 && b64.Length > 0 ? Sha256(Convert.FromBase64String(b64)) : throw new InvalidOperationException("Content unavailable");
+                    else if (spec.Xml.Contains(col)) data[col + "Sha256"] = v is string x && x.Length > 0 ? Sha256(Encoding.UTF8.GetBytes(NormalizeXml(x))) : null;
+                    else data[col] = Plain(v);
+                }
+                if ((t == 24 || t == 60) && r.GetAttributeValue<string>("objecttypecode") is string otc && Ident.IsMatch(otc) && otc != "none") entities?.Add(otc);
+                if (t == 29 && r.GetAttributeValue<OptionSetValue>("category")?.Value == 4)
+                {
+                    var sq = new QueryExpression("processstage") { ColumnSet = new ColumnSet("stagename", "stagecategory") };
+                    sq.Criteria.AddCondition("processid", ConditionOperator.Equal, id);
+                    data["stages"] = new JArray(c.RetrieveAll(sq).OrderBy(s => s.Id.ToString()).Select(s => new JObject { ["id"] = s.Id.ToString().ToLowerInvariant(), ["name"] = s.GetAttributeValue<string>("stagename"), ["category"] = s.GetAttributeValue<OptionSetValue>("stagecategory")?.Value }));
+                }
+                names.Describe(t, r, data);
+                return data;
+            }
+        }
+
         // ---------- compare (same statuses as the toolkit) ----------
 
         public static List<JObject> Compare(JObject source, JObject target)
@@ -286,11 +285,15 @@ namespace D365.OnPrem.McpServer.Analysis
             string Err(JObject x) => x?["error"]?.Type == JTokenType.String ? (string)x["error"] : null;
             bool HasData(JObject x) => x?["data"] != null && x["data"].Type != JTokenType.Null;
 
+            // Some components get another GUID in each organization. Those left over on both sides are paired by name.
+            var paired = PairByName(a, b);
+            var pairedTargets = new HashSet<string>(paired.Values);
+
             var output = new List<JObject>();
-            foreach (var id in a.Keys.Union(b.Keys))
+            foreach (var id in a.Keys.Union(b.Keys).Where(k => !pairedTargets.Contains(k)))
             {
                 a.TryGetValue(id, out var x);
-                b.TryGetValue(id, out var y);
+                b.TryGetValue(paired.TryGetValue(id, out var other) ? other : id, out var y);
                 string status;
                 var details = new List<string>();
                 if (Err(x) == "Excluded by profile" && Err(y) == "Excluded by profile") status = "SKIPPED";
@@ -307,6 +310,7 @@ namespace D365.OnPrem.McpServer.Analysis
                         left.Remove("managed"); right.Remove("managed");
                         if ((bool?)p["managed"] == true && (bool?)y["data"]["managed"] != true) details.Add("Target solution must be managed");
                     }
+                    DropLocalIds(left, right);
                     foreach (var k in left.Properties().Select(pp => pp.Name).Union(right.Properties().Select(pp => pp.Name)))
                         if (!JToken.DeepEquals(Stable(left[k]), Stable(right[k]))) details.Add(k);
                     status = details.Count > 0 ? "MISMATCH" : "PASS";
@@ -316,6 +320,7 @@ namespace D365.OnPrem.McpServer.Analysis
                 output.Add(new JObject
                 {
                     ["id"] = id,
+                    ["targetId"] = other,
                     ["name"] = (string)d?["name"] ?? (string)d?["logicalName"] ?? (string)d?["typename"] ?? (string)d?["sitemapname"] ?? id,
                     ["module"] = (string)x?["module"] ?? (string)y?["module"],
                     ["status"] = status,
@@ -324,6 +329,61 @@ namespace D365.OnPrem.McpServer.Analysis
                 });
             }
             return output;
+        }
+
+        /// <summary>Fields that name what a GUID points at. Where both snapshots have them, the GUID fields they replace are not compared.</summary>
+        private static readonly Dictionary<string, string[]> Replaces = new Dictionary<string, string[]>
+        {
+            ["privilegeNames"] = new[] { "privileges" },
+            ["registration"] = new[] { "eventhandler", "sdkmessageid", "sdkmessagefilterid" },
+            ["step"] = new[] { "sdkmessageprocessingstepid" },
+            ["assembly"] = new[] { "pluginassemblyid" },
+            ["layoutxmlPortableSha256"] = new[] { "layoutxmlSha256" }
+        };
+
+        internal static void DropLocalIds(JObject left, JObject right)
+        {
+            foreach (var kv in Replaces)
+            {
+                var both = left[kv.Key] != null && right[kv.Key] != null;
+                // Baselines from before these fields existed are still compared by GUID.
+                foreach (var name in both ? kv.Value : new[] { kv.Key }) { left.Remove(name); right.Remove(name); }
+            }
+        }
+
+        /// <summary>Source id to target id, for components that exist under one unique name on each side and share no GUID.</summary>
+        private static Dictionary<string, string> PairByName(Dictionary<string, JObject> a, Dictionary<string, JObject> b)
+        {
+            Dictionary<string, string> Left(Dictionary<string, JObject> own, Dictionary<string, JObject> others) =>
+                own.Where(kv => !others.ContainsKey(kv.Key)).Select(kv => (Id: kv.Key, Name: NameKey(kv.Key, kv.Value["data"] as JObject)))
+                    .Where(x => x.Name != null).GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() == 1)
+                    .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.OrdinalIgnoreCase);
+            var targets = Left(b, a);
+            return Left(a, b).Where(kv => targets.ContainsKey(kv.Key)).ToDictionary(kv => kv.Value, kv => targets[kv.Key]);
+        }
+
+        private static string NameKey(string id, JObject d)
+        {
+            if (d == null || !int.TryParse(id.Split(':')[0], out var type)) return null;
+            string[] fields;
+            switch (type)
+            {
+                case 1: fields = new[] { "logicalName" }; break;
+                case 2: fields = new[] { "entity", "name" }; break;
+                case 9: case 10: case 20: case 61: case 91: fields = new[] { "name" }; break;
+                case 24: case 60: type = 60; fields = new[] { "objecttypecode", "type", "name" }; break;
+                case 26: fields = new[] { "returnedtypecode", "querytype", "name" }; break;
+                case 29: fields = new[] { "primaryentity", "category", "type", "name" }; break;
+                case 62: fields = new[] { "sitemapname" }; break;
+                case 80: fields = new[] { "uniquename" }; break;
+                case 90: fields = new[] { "typename" }; break;
+                case 92: fields = new[] { "registration", "stage", "mode", "name" }; break;
+                case 93: fields = new[] { "step", "imagetype", "entityalias", "name" }; break;
+                default: return null;
+            }
+            // Every part must be known: a guess here would hide a missing component.
+            if (fields.Any(f => d[f] == null || d[f].Type == JTokenType.Null || d[f].ToString().Length == 0)) return null;
+            return type + "|" + string.Join("|", fields.Select(f => Stable(d[f]).ToString(Formatting.None)));
         }
 
         // ---------- helpers ----------
@@ -337,7 +397,7 @@ namespace D365.OnPrem.McpServer.Analysis
             return "CRM retrieval failed: " + (msg.Length > 160 ? msg.Substring(0, 160) : msg);
         }
 
-        private static JToken Plain(object v)
+        internal static JToken Plain(object v)
         {
             switch (v)
             {
@@ -380,7 +440,7 @@ namespace D365.OnPrem.McpServer.Analysis
             return ((XText)n).Value;
         }
 
-        private static string Unzip(byte[] zip)
+        internal static string Unzip(byte[] zip)
         {
             using (var ms = new MemoryStream(zip))
             using (var archive = new ZipArchive(ms, ZipArchiveMode.Read))

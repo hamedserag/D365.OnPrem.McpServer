@@ -1,11 +1,40 @@
 using System;
+using System.Collections.Concurrent;
 using D365.OnPrem.McpServer.Config;
 
 namespace D365.OnPrem.McpServer.Crm
 {
-    /// <summary>Separate connections to other profiles, for cross-organization reads (comparisons). Always read-only.</summary>
+    /// <summary>Separate connections to other profiles, for comparisons and for tool calls that name a profile.</summary>
     public static class ProfileConnections
     {
+        private static readonly ConcurrentDictionary<string, CrmConnection> Open = new ConcurrentDictionary<string, CrmConnection>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The connection of a profile, kept open between calls because signing in takes seconds. It may write where the profile
+        /// allows it, with backups and the activity log of the active connection. Callers do not dispose it.
+        /// </summary>
+        public static CrmConnection Shared(CrmConnection active, string profileName)
+        {
+            if (string.IsNullOrWhiteSpace(profileName) || string.Equals(profileName.Trim(), "active", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(profileName.Trim(), active.Settings.ProfileName, StringComparison.OrdinalIgnoreCase)) return active;
+            var p = active.Store?.Current.Find(profileName) ?? throw new ArgumentException($"Profile '{profileName}' not found. Use list_profiles.");
+            var settings = CrmSettings.FromProfile(p, active.Settings.OutputDirectory);
+            if (!p.UseWindowsLogin && string.IsNullOrEmpty(settings.Password))
+                throw new ArgumentException($"Profile '{p.Name}' has no saved password; add it in the manager page.");
+            // A changed address, account or password gets a new connection; another call may still be using the old one.
+            var conn = Open.AddOrUpdate(p.Name, _ => New(settings, active), (_, kept) => SameSignIn(kept.Settings, settings) ? kept : New(settings, active));
+            conn.Settings.Environment = settings.Environment;
+            return conn;
+        }
+
+        private static CrmConnection New(CrmSettings settings, CrmConnection active) =>
+            new CrmConnection(settings) { Store = active.Store, Backups = active.Backups, Activity = active.Activity };
+
+        private static bool SameSignIn(CrmSettings a, CrmSettings b) =>
+            a.Url == b.Url && a.AuthType == b.AuthType && a.Domain == b.Domain && a.Username == b.Username && a.Password == b.Password && a.HomeRealmUri == b.HomeRealmUri &&
+            a.MetadataFile == b.MetadataFile && a.IgnoreSslErrors == b.IgnoreSslErrors && a.ForceHttpsEndpoint == b.ForceHttpsEndpoint && a.TimeoutMinutes == b.TimeoutMinutes &&
+            a.DefaultSolution == b.DefaultSolution && a.LanguageCode == b.LanguageCode && a.BackupMode == b.BackupMode;
+
         public static CrmConnection OpenReadOnly(SettingsStore store, CrmConnection active, string profileName)
         {
             if (string.IsNullOrWhiteSpace(profileName) || string.Equals(profileName.Trim(), "active", StringComparison.OrdinalIgnoreCase))

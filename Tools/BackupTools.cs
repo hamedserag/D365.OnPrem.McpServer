@@ -38,7 +38,7 @@ namespace D365.OnPrem.McpServer.Tools
         [McpServerTool(Name = "set_backup_decision")]
         [Description("For profiles in 'ask' backup mode, or after PROD_BACKUP_FAILED: record the user's answer for the next change. 'backup' snapshots first, 'skip' goes ahead without a backup. " +
                      "Valid for 2 minutes. Only call this after asking the user.")]
-        public string SetBackupDecision([Description("'backup' or 'skip'.")] string decision) => Run(() =>
+        public string SetBackupDecision([Description("'backup' or 'skip'.")] string decision, [Description(ProfileHelp)] string profile = null) => Run(profile, () =>
         {
             _backups.SetDecision(Conn.Settings.ProfileName, decision);
             return new JObject { ["Decision"] = decision, ["ValidForMinutes"] = 2 };
@@ -46,14 +46,14 @@ namespace D365.OnPrem.McpServer.Tools
 
         [McpServerTool(Name = "backup_solution")]
         [Description("Back up an unmanaged solution now (exports it to the backup folder), whatever the backup mode. Useful before a risky session.")]
-        public string BackupSolution([Description("Solution unique name.")] string solutionUniqueName) =>
-            Run(() => new JObject { ["BackupId"] = _backups.BackupSolution(solutionUniqueName, Conn) });
+        public string BackupSolution([Description("Solution unique name.")] string solutionUniqueName, [Description(ProfileHelp)] string profile = null) =>
+            Run(profile, () => new JObject { ["BackupId"] = _backups.BackupSolution(solutionUniqueName, Conn) });
 
         [McpServerTool(Name = "restore_backup", Destructive = true)]
-        [Description("Restore a backup into the active profile's organization: records are updated or re-created, columns/entity settings/relationships/option sets " +
+        [Description("Restore a backup into the organization of its profile: records are updated or re-created, columns/entity settings/relationships/option sets " +
                      "are put back and published, solutions are re-imported. The current state is backed up first. Confirm with the user before calling.")]
-        public string RestoreBackup([Description("Backup id from list_backups.")] string id) =>
-            Write("restore_backup", () => _backups.Restore(id, Conn));
+        public string RestoreBackup([Description("Backup id from list_backups.")] string id, [Description(ProfileHelp)] string profile = null) =>
+            Write(profile, "restore_backup", () => _backups.Restore(id, Conn));
 
         [McpServerTool(Name = "pin_backup", Idempotent = true)]
         [Description("Pin a backup so retention never deletes it (or unpin it). Pinned backups still count toward the size limit.")]

@@ -123,6 +123,20 @@ namespace D365.OnPrem.McpServer.Crm
             }
         }
 
+        /// <summary>The connection of the running tool call when it was given a profile; null for the active one. Tool calls run on one thread.</summary>
+        [ThreadStatic] private static CrmConnection _scoped;
+
+        public static CrmConnection Scoped => _scoped;
+
+        /// <summary>Runs <paramref name="call"/> with every tool helper on this thread using <paramref name="conn"/>.</summary>
+        public static T With<T>(CrmConnection conn, Func<T> call)
+        {
+            var before = _scoped;
+            _scoped = conn;
+            try { return call(); }
+            finally { _scoped = before; }
+        }
+
         [ThreadStatic] private static string _written;
 
         /// <summary>The environment a tool call was allowed to change, for its result. Reading it clears it.</summary>

@@ -52,6 +52,10 @@ readonly = tools("readonly")
 assert readonly and all(t.get("annotations", {}).get("readOnlyHint") for t in readonly), "readonly preset leaked a write tool"
 assert {"list_ui_tests", "list_ui_runs", "list_test_users"} <= {t["name"] for t in readonly} and "run_ui_test" in names
 assert {"set_test_user_roles", "restore_test_user_roles", "transfer_test_users"} <= set(names) - {t["name"] for t in readonly}
+assert {"compare_environments", "diff_component", "verify_deployment"} <= {t["name"] for t in readonly}
+takes_profile = {t["name"] for t in full if "profile" in t["inputSchema"].get("properties", {})}
+assert {"list_solutions", "get_solution", "export_solution", "import_solution", "get_import_job", "get_async_operation", "publish_all_customizations",
+        "publish_customizations", "get_dependencies", "query_records", "backup_solution", "restore_backup", "set_backup_decision"} <= takes_profile, takes_profile
 assert {"odata_request", "create_custom_api", "get_custom_api"} <= set(names), "new tools are not published"
 assert not {"odata_request", "create_custom_api", "create_entity", "delete_record", "update_record", "import_solution"} & {t["name"] for t in readonly}
 bugfix = {t["name"] for t in tools("bugfix")}

@@ -24,9 +24,9 @@ namespace D365.OnPrem.McpServer.Tools
             [Description("FetchXML query.")] string fetchXml,
             [Description("Page number (1-based) for paging; combine with pagingCookie from the previous page.")] int? page = null,
             [Description("Records per page (max 5000).")] int? pageSize = null,
-            [Description("Paging cookie returned by the previous page.")] string pagingCookie = null)
+            [Description("Paging cookie returned by the previous page.")] string pagingCookie = null, [Description(ProfileHelp)] string profile = null)
         {
-            return Run(() =>
+            return Run(profile, () =>
             {
                 var doc = XDocument.Parse(fetchXml);
                 var fetch = doc.Root ?? throw new ArgumentException("Invalid FetchXML.");

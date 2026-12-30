@@ -43,6 +43,9 @@ JSON conventions:
 - EntityReference: ""entity:guid"" or {""LogicalName"":""account"",""Id"":""guid""}. OptionSetValue/Money: plain numbers.
 - Polymorphic metadata (AttributeMetadata, RelationshipMetadata...): add ""$type"", e.g. {""$type"":""StringAttributeMetadata"",...}.
 - Binary (byte[]): base64, or a local file path / {""$file"":""C:\\path""}. Large binary outputs are written to files.
+- To compare environments: compare_environments (which solution versions are where), then verify_deployment (which components differ), then diff_component
+  (what differs inside one form, view, process, script, role...). The solution, publish, backup and query_records tools take an optional ""profile"" to work on
+  another environment without switching; writing there needs that profile's write access, and the same care with PROD.
 - Cross-organization tools take profile names: verify_deployment (DEV vs UAT/PROD), create_deployment_baseline / verify_against_baseline,
   export_step_states / compare_step_states / apply_step_states (apply needs the planFingerprint from compare). Other profiles are opened read-only
   except the apply target. run_report runs FetchXML with safe paging and exports CSV/XLSX/JSON.

@@ -117,6 +117,19 @@ for label, server in (("this server", a), ("the other running server", b)):
     check("turning PROD writes off stops " + label, error and "is blocked" in text, text)
 saved = json.load(open(os.path.join(old, "settings.json")))
 check("an older server would still see production", saved["SettingsVersion"] == 2 and next(p for p in saved["Profiles"] if p["Name"] == "OldProd")["Production"] is True, saved)
+# Tools that name another profile: its own access applies, not the active profile's (which is read-only PROD here).
+error, text = b.tool("publish_all_customizations", {"profile": "OldProd"})
+check("a named read-only profile refuses writes", error and "PROD (OldProd)" in text and "is blocked" in text, text)
+save(profile("NewDev", Environment="DEV", ReadOnly=False), "NewDev")  # the script above made every profile read-only
+error, text = b.tool("publish_all_customizations", {"profile": "NewDev"})
+check("a named writable profile is not blocked by the active one", error and "is blocked" not in text, text)
+error, text = b.tool("query_records", {"fetchXml": "<fetch><entity name='account'/></fetch>", "profile": "Nope"})
+check("an unknown profile is refused", error and "'Nope' not found" in text, text)
+error, text = b.tool("compare_environments", {"profiles": ["NewDev", "OldProd"]})
+r = json.loads(text) if not error else {}
+check("unreachable environments are reported one by one", [bool(e.get("Error")) for e in r.get("Environments", [])] == [True, True] and "Solutions" not in r, text)
+error, text = b.tool("diff_component", {"sourceProfile": "NewDev", "targetProfile": "OldProd", "componentType": "Form", "component": "account/Information"})
+check("diff_component names the environment it cannot reach", error and "DEV (NewDev)" in text, text)
 for s in (a, b, forced):
     s.close()
 
