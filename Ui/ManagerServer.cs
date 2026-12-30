@@ -459,11 +459,12 @@ namespace D365.OnPrem.McpServer.Ui
             res.OutputStream.Close();
         }
 
-        private static readonly Lazy<string> Page = new Lazy<string>(() => WithTheme(Resource("manager.html")));
-        private static readonly Lazy<string> Player = new Lazy<string>(() => WithTheme(Resource("player.html")));
+        private static readonly Lazy<string> Page = new Lazy<string>(() => Compose("manager.html"));
+        private static readonly Lazy<string> Player = new Lazy<string>(() => Compose("player.html"));
 
-        // Both pages share one stylesheet; it is placed inline because the pages are served with style-src 'unsafe-inline' only.
-        private static string WithTheme(string html) => html.Replace("/*@theme*/", Resource("theme.css"));
+        // Both pages share one navbar (shell.html) and one stylesheet; the stylesheet is placed inline because the pages are served with style-src 'unsafe-inline' only.
+        private static string Compose(string page) =>
+            Resource(page).Replace("/*@theme*/", Resource("theme.css")).Replace("<!--@shell-->", Resource("shell.html"));
 
         private static string Resource(string name)
         {

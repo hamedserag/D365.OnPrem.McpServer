@@ -227,6 +227,9 @@ try:
     one = json.loads(web("/api/run?id=" + newest["id"]))
     check("player lists runs and cases", "<title>D365 Test Player" in web("/player?t=" + token).decode()
           and any(t["case"] == "smoke" for t in listing["tests"]), json.dumps(listing)[:500])
+    pages = [web(path + "?t=" + token).decode() for path in ("/", "/player")]
+    check("manager and player share one navbar", all("<!--@shell-->" not in page
+          and all('data-page="%s"' % name in page for name in ("profiles", "backups", "activity", "player")) for page in pages), "")
     check("player serves a picture", web("/api/run-image?id=%s&file=%s" % (newest["id"], one["steps"][0]["after"]))[:4] == b"\x89PNG", "")
     gif = web("/api/run-gif?id=" + newest["id"])
     check("player downloads a GIF", gif[:6] == b"GIF89a" and gif[-1:] == b";" and len(gif) > 5000, "%d bytes" % len(gif))

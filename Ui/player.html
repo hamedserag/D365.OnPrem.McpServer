@@ -59,11 +59,7 @@ details.keep{margin-top:1rem;border-top:1px solid var(--line);padding-top:.5rem}
 </style>
 </head>
 <body>
-<header class="rail"><div class="rail-in">
-  <a class="mark" id="home" href="/"><b aria-hidden="true">D</b>D365 MCP Manager</a>
-  <ul class="tabs"><li><a id="homeTab" href="/">Profiles and backups</a></li><li><a href="#" aria-current="page">Test player</a></li></ul>
-</div></header>
-<div class="env" id="env" data-mode="none" role="status"></div>
+<!--@shell-->
 
 <div class="app">
 <nav class="side" aria-label="Test suites">
@@ -140,7 +136,7 @@ details.keep{margin-top:1rem;border-top:1px solid var(--line);padding-top:.5rem}
 <div class="toasts" id="toast" aria-live="polite"></div>
 <script>
 "use strict";
-const token=new URLSearchParams(location.search).get("t")||"";
+const {token}=Shell;
 const $$=s=>document.querySelector(s);
 const el=(tag,attrs={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==="class")e.className=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":v)}for(const k of kids.flat()){if(k==null||k===false)continue;e.append(k.nodeType?k:document.createTextNode(String(k)))}return e};
 async function api(method,path,body){const r=await fetch(path,{method,headers:{"X-Manager-Token":token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({error:"The server sent a reply this page cannot read (status "+r.status+")."}));if(!r.ok)throw new Error(j.error||("The server answered with status "+r.status+"."));return j}
@@ -148,15 +144,8 @@ function toast(msg,kind){const d=el("div",{class:"toast "+(kind||""),role:kind==
 function ask(title,body,yes){return new Promise(done=>{const back=document.activeElement,d=$$("#askDlg");$$("#askT").textContent=title;$$("#askB").textContent=body;$$("#askYes").textContent=yes;
   const fin=v=>{d.close(v?"yes":"no")};$$("#askNo").onclick=()=>fin(false);$$("#askYes").onclick=()=>fin(true);
   d.onclose=()=>{if(back&&back.isConnected)back.focus();done(d.returnValue==="yes")};d.showModal();$$("#askNo").focus()})}
-$$("#home").href=$$("#homeTab").href="/?t="+encodeURIComponent(token);
-
-// Same strip as the manager: which organization this is, and whether Claude can change it
-async function strip(){try{const st=await api("GET","/api/state"),c=st.connection,box=$$("#env");box.replaceChildren();
-  const act=st.profiles.find(p=>st.activeProfile&&p.Name.toLowerCase()===st.activeProfile.toLowerCase());
-  if(c.profile){const mode=act&&act.Production?"prod":c.readOnly?"read":"write";box.dataset.mode=mode;
-    box.append(el("span",{class:"env-org"},c.profile),el("span",{class:"env-url"},c.url||""),el("span",{class:"grow"}),
-      mode==="prod"?el("span",{class:"chip bad"},"Production: Claude can only read"):mode==="read"?el("span",{class:"chip acc"},"Read-only"):el("span",{class:"chip warn"},"Claude can change this organization"))}
-  else box.append(el("span",{class:"env-org"},"No active profile"))}catch{$$("#env").classList.add("hidden")}}
+Shell.page("player");
+async function strip(){try{Shell.env(await api("GET","/api/state"))}catch{$$("#env").classList.add("hidden")}}
 
 const images=new Map();
 async function picture(id,file){const key=id+"/"+file;if(!images.has(key))images.set(key,fetch("/api/run-image?id="+id+"&file="+file,{headers:{"X-Manager-Token":token}}).then(r=>r.blob()).then(b=>URL.createObjectURL(b)));return images.get(key)}
@@ -214,7 +203,7 @@ $$("#kf").onsubmit=async e=>{e.preventDefault();const f=e.target;
 
 // What is running now: polled every 2 seconds while the page is in view
 let lastLive=null;
-function renderLive(l){const box=$$("#live");if(!l||(!l.case&&!l.suiteRun)){box.classList.add("hidden");return}
+function renderLive(l){Shell.running(l);const box=$$("#live");if(!l||(!l.case&&!l.suiteRun)){box.classList.add("hidden");return}
   box.classList.remove("hidden");const pct=l.total?Math.round((l.step||0)/l.total*100):0;
   box.replaceChildren(
     el("div",{class:"row"},el("span",{class:"pulse","aria-hidden":"true"}),el("b",{},"Running now: "+(l.case?(l.suite?l.suite+" › ":"")+l.case:l.suiteRun.suite)),el("span",{class:"grow"}),

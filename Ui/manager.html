@@ -30,20 +30,10 @@ dl.meta dt{color:var(--muted)}dl.meta dd{margin:0;word-break:break-word}
 </style>
 </head>
 <body>
-<header class="rail"><div class="rail-in">
-  <a class="mark" href="#profiles"><b aria-hidden="true">D</b>D365 MCP Manager</a>
-  <ul class="tabs" role="tablist" aria-label="Manager sections">
-    <li role="presentation"><button role="tab" id="t-profiles" aria-controls="tab-profiles" aria-selected="true" data-tab="profiles">Profiles</button></li>
-    <li role="presentation"><button role="tab" id="t-backups" aria-controls="tab-backups" aria-selected="false" tabindex="-1" data-tab="backups">Backups</button></li>
-    <li role="presentation"><button role="tab" id="t-activity" aria-controls="tab-activity" aria-selected="false" tabindex="-1" data-tab="activity">Activity</button></li>
-  </ul>
-  <span class="grow"></span>
-  <ul class="tabs"><li><a id="player" href="/player">Test player<span id="running" class="chip warn hidden" style="margin-left:.5rem">Test running</span></a></li></ul>
-</div></header>
-<div class="env" id="env" data-mode="none" role="status"></div>
+<!--@shell-->
 
 <main>
-  <section id="tab-profiles" role="tabpanel" aria-labelledby="t-profiles">
+  <section id="tab-profiles" aria-label="Connection profiles">
     <div class="head">
       <div><h1>Connection profiles</h1><p class="sub">Claude works on the active profile. Passwords stay in Windows Credential Manager, never in this page or in the settings file.</p></div>
       <button class="btn primary" id="newProfile" type="button">Add profile</button>
@@ -100,10 +90,10 @@ dl.meta dt{color:var(--muted)}dl.meta dd{margin:0;word-break:break-word}
       </form>
     </section>
 
-    <div class="cards" id="profiles" aria-live="polite"><div class="sub">Loading profiles…</div></div>
+    <div class="cards" id="profileCards" aria-live="polite"><div class="sub">Loading profiles…</div></div>
   </section>
 
-  <section id="tab-backups" role="tabpanel" aria-labelledby="t-backups" class="hidden">
+  <section id="tab-backups" aria-label="Backups" class="hidden">
     <div class="head">
       <div><h1>Backups</h1><p class="sub">Claude saves a snapshot before it updates or deletes something. Pinned backups never expire.</p></div>
       <button class="btn" id="cleanup" type="button">Clean up backups</button>
@@ -120,15 +110,15 @@ dl.meta dt{color:var(--muted)}dl.meta dd{margin:0;word-break:break-word}
         </div><div class="row" style="margin-top:1rem"><button class="btn primary" type="submit">Save retention</button></div></form>
       </div>
     </div>
-    <div class="card" style="padding:.25rem"><div class="tablewrap"><table><thead><tr><th>When</th><th>Profile</th><th>Change</th><th>Size</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="backups"></tbody></table></div></div>
+    <div class="card" style="padding:.25rem"><div class="tablewrap"><table><thead><tr><th>When</th><th>Profile</th><th>Change</th><th>Size</th><th><span class="sr">Actions</span></th></tr></thead><tbody id="backupRows"></tbody></table></div></div>
   </section>
 
-  <section id="tab-activity" role="tabpanel" aria-labelledby="t-activity" class="hidden">
+  <section id="tab-activity" aria-label="Activity" class="hidden">
     <div class="head">
       <div><h1>Activity</h1><p class="sub">Every change Claude sent to CRM through this server, newest first.</p></div>
       <button class="btn" id="refreshAct" type="button">Refresh activity</button>
     </div>
-    <div class="card" style="padding:.25rem"><div class="tablewrap"><table><thead><tr><th>When</th><th>Profile</th><th>Operation</th><th>Target</th><th>Result</th></tr></thead><tbody id="activity"></tbody></table></div></div>
+    <div class="card" style="padding:.25rem"><div class="tablewrap"><table><thead><tr><th>When</th><th>Profile</th><th>Operation</th><th>Target</th><th>Result</th></tr></thead><tbody id="activityRows"></tbody></table></div></div>
   </section>
 </main>
 
@@ -163,9 +153,8 @@ dl.meta dt{color:var(--muted)}dl.meta dd{margin:0;word-break:break-word}
 <div class="toasts" id="toast" aria-live="polite"></div>
 <script>
 "use strict";
-const token=new URLSearchParams(location.search).get("t")||"";
+const {token,modeOf,tagChip}=Shell;
 history.replaceState(null,"",location.pathname+"?t="+encodeURIComponent(token)+location.hash);
-document.getElementById("player").href="/player?t="+encodeURIComponent(token);
 const $=s=>document.querySelector(s);
 const el=(tag,attrs={},...kids)=>{const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs)){if(k==="class")e.className=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":v)}for(const k of kids.flat()){if(k==null||k===false)continue;e.append(k.nodeType?k:document.createTextNode(String(k)))}return e};
 let state=null,editing=null,usersOf=null;
@@ -182,34 +171,21 @@ function ask({title,body,confirm,danger}){return new Promise(done=>{const back=d
   dlg.addEventListener("close",()=>{const ok=dlg.returnValue==="yes";dlg.remove();if(back&&back.isConnected)back.focus();done(ok)});
   document.body.append(dlg);dlg.showModal()})}
 
-// Tabs
+// Sections: the navbar links to #profiles, #backups and #activity
 const TABS=["profiles","backups","activity"];
-function showTab(name,focus){if(!TABS.includes(name))name="profiles";
-  for(const t of TABS){const b=$("#t-"+t),on=t===name;b.setAttribute("aria-selected",on);b.tabIndex=on?0:-1;$("#tab-"+t).classList.toggle("hidden",!on)}
-  history.replaceState(null,"",location.pathname+location.search+"#"+name);
-  if(name==="backups")loadBackups();if(name==="activity")loadActivity();if(focus)$("#t-"+name).focus()}
-document.querySelectorAll("[role=tab]").forEach(b=>{b.onclick=()=>showTab(b.dataset.tab);
-  b.onkeydown=e=>{const i=TABS.indexOf(b.dataset.tab);const n=e.key==="ArrowRight"?i+1:e.key==="ArrowLeft"?i-1:e.key==="Home"?0:e.key==="End"?TABS.length-1:null;if(n==null)return;e.preventDefault();showTab(TABS[(n+TABS.length)%TABS.length],true)}});
+function showTab(){const h=location.hash.slice(1),name=TABS.includes(h)?h:"profiles";
+  for(const t of TABS)$("#tab-"+t).classList.toggle("hidden",t!==name);
+  Shell.page(name);scrollTo(0,0);
+  if(name==="backups")loadBackups();if(name==="activity")loadActivity()}
+window.addEventListener("hashchange",showTab);
 
 async function load(){try{state=await api("GET","/api/state");render()}catch(e){
-  $("#profiles").replaceChildren(el("div",{class:"card empty",style:"grid-column:1/-1"},el("h3",{},"Profiles did not load"),el("div",{},e.message),el("button",{class:"btn primary",type:"button",onclick:load},"Try again")))}}
-
-// Red is kept for the one state to notice: PROD that Claude can change.
-const modeOf=(tag,readOnly)=>readOnly?"read":tag==="PROD"?"prod":"write";
-const tagChip=tag=>el("span",{class:"chip plain"},tag||"No tag");
-function renderEnv(){const c=state.connection,box=$("#env");box.replaceChildren();
-  // The connected profile, which connect can make another one than the active profile.
-  const act=state.profiles.find(p=>c.profile&&p.Name.toLowerCase()===c.profile.toLowerCase());
-  if(c.profile){const tag=act&&act.Environment,mode=modeOf(tag,c.readOnly);box.dataset.mode=mode;
-    box.append(el("span",{class:"env-org"},c.profile),el("span",{class:"env-url"},c.url||(act&&act.Url)||""),el("span",{class:"grow"}),tagChip(tag),
-      mode==="prod"?el("span",{class:"chip bad"},"Claude can change PROD"):mode==="read"?el("span",{class:"chip acc"},"Read-only: Claude cannot change CRM"):el("span",{class:"chip warn"},"Claude can change this organization"))}
-  else if(c.fromEnvironment){box.dataset.mode=c.readOnly?"read":"write";box.append(el("span",{class:"env-org"},"Claude config"),el("span",{class:"env-url"},c.url||""),el("span",{class:"grow"}),tagChip(c.environment),el("span",{class:"chip warn"},"No profile is active"))}
-  else{box.dataset.mode="none";box.append(el("span",{class:"env-org"},"No active profile"),el("span",{class:"env-url"},"Add a profile and choose Use this profile, then Claude can connect."))}}
+  $("#profileCards").replaceChildren(el("div",{class:"card empty",style:"grid-column:1/-1"},el("h3",{},"Profiles did not load"),el("div",{},e.message),el("button",{class:"btn primary",type:"button",onclick:load},"Try again")))}}
 
 function render(){
-  renderEnv();const c=state.connection;
+  Shell.env(state);const c=state.connection;
   const note=$("#envNote");note.classList.toggle("hidden",!c.fromEnvironment);note.textContent=c.fromEnvironment?"Claude is using the D365_* values from its config file ("+c.url+"). Add a profile and choose Use this profile to manage the connection here instead.":"";
-  const g=$("#profiles");g.replaceChildren();
+  const g=$("#profileCards");g.replaceChildren();
   if(!state.profiles.length)g.append(el("div",{class:"card empty",style:"grid-column:1/-1"},el("h3",{},"No profiles yet"),el("div",{},"A profile holds the address and sign-in of one CRM organization."),el("button",{class:"btn primary",type:"button",onclick:()=>edit(null)},"Add profile")));
   for(const p of state.profiles){
     const active=state.activeProfile&&state.activeProfile.toLowerCase()===p.Name.toLowerCase();
@@ -305,7 +281,7 @@ async function loadBackups(){
       lvl&&el("div",{class:"chip "+lvl,style:"margin-top:.625rem"},u.Percent>=100?"At the limit. Old backups go first, or new ones are skipped.":"Above the "+s.WarnPercent+"% warning level"),
       el("div",{class:"hint mono",style:"margin-top:.625rem;word-break:break-all"},u.Folder));
     const bf=$("#bf");for(const k of["MaxAgeDays","MaxCount","MaxTotalMB","WarnPercent","OnFull"])bf[k].value=s[k];
-    const tb=$("#backups");tb.replaceChildren();
+    const tb=$("#backupRows");tb.replaceChildren();
     if(!r.items.length)tb.append(el("tr",{},el("td",{colspan:5,class:"empty"},el("h3",{},"No backups yet"),"They appear here before Claude updates or deletes something in CRM.")));
     for(const b of r.items){tb.append(el("tr",{},
       el("td",{style:"white-space:nowrap"},fmtTime(b.CreatedUtc),b.Pinned&&el("div",{},el("span",{class:"chip acc"},"Pinned"))),
@@ -327,17 +303,15 @@ $("#cleanup").onclick=async()=>{try{await api("POST","/api/backups/cleanup",{});
 $("#bf").onsubmit=async e=>{e.preventDefault();const f=e.target;const s={MaxAgeDays:+f.MaxAgeDays.value,MaxCount:+f.MaxCount.value,MaxTotalMB:+f.MaxTotalMB.value,WarnPercent:+f.WarnPercent.value,OnFull:f.OnFull.value};
   try{await api("PUT","/api/backup-settings",s);toast("Retention saved and applied.");loadBackups()}catch(err){toast("Could not save retention. "+err.message,"err")}};
 
-async function loadActivity(){try{const rows=await api("GET","/api/activity?count=300");const tb=$("#activity");tb.replaceChildren();
+async function loadActivity(){try{const rows=await api("GET","/api/activity?count=300");const tb=$("#activityRows");tb.replaceChildren();
   if(!rows.length)tb.append(el("tr",{},el("td",{colspan:5,class:"empty"},el("h3",{},"No changes yet"),"Changes Claude sends to CRM are listed here.")));
   for(const a of rows)tb.append(el("tr",{},el("td",{style:"white-space:nowrap"},fmtTime(a.Time)),el("td",{},a.Profile),el("td",{},a.Operation),el("td",{class:"mono"},a.Target||""),
     el("td",{},a.Ok?el("span",{class:"chip good"},"Done"):el("span",{class:"chip bad"},"Failed"),a.BackupId&&el("div",{class:"hint mono"},"Backup "+a.BackupId),!a.Ok&&a.Error&&el("div",{class:"hint"},a.Error))))
 }catch(e){toast("Activity did not load. "+e.message,"err")}}
 $("#refreshAct").onclick=loadActivity;
-showTab(location.hash.slice(1));
+showTab();
 load();
-// While a UI test runs, the Test player tab says so and names the case.
-async function poll(){if(document.visibilityState!=="visible")return;try{const r=await api("GET","/api/run-status"),l=r.live,c=$("#running");
-  c.classList.toggle("hidden",!(l&&(l.case||l.suiteRun)));if(l&&l.case){c.textContent="Running: "+l.case+(l.total?" ("+(l.step||0)+"/"+l.total+")":"")}}catch{}}
+async function poll(){if(document.visibilityState!=="visible")return;try{Shell.running((await api("GET","/api/run-status")).live)}catch{}}
 setInterval(poll,3000);poll();
 </script>
 </body>

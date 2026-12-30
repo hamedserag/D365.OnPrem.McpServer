@@ -44,6 +44,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Ui\manager.html" LogicalName="manager.html" />
     <EmbeddedResource Include="Ui\player.html" LogicalName="player.html" />
+    <EmbeddedResource Include="Ui\shell.html" LogicalName="shell.html" />
     <EmbeddedResource Include="Ui\theme.css" LogicalName="theme.css" />
   </ItemGroup>
 
