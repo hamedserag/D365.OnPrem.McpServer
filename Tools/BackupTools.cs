@@ -36,7 +36,7 @@ namespace D365.OnPrem.McpServer.Tools
             Run(() => new JArray(_backups.List(profile).Take(top > 0 ? top : 30)));
 
         [McpServerTool(Name = "set_backup_decision")]
-        [Description("For profiles in 'ask' backup mode: record the user's answer for the next change. 'backup' snapshots first, 'skip' goes ahead without a backup. " +
+        [Description("For profiles in 'ask' backup mode, or after PROD_BACKUP_FAILED: record the user's answer for the next change. 'backup' snapshots first, 'skip' goes ahead without a backup. " +
                      "Valid for 2 minutes. Only call this after asking the user.")]
         public string SetBackupDecision([Description("'backup' or 'skip'.")] string decision) => Run(() =>
         {

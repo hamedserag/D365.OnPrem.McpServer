@@ -16,7 +16,7 @@ namespace D365.OnPrem.McpServer.Crm
                     return new CrmConnection(new CrmSettings
                     {
                         Url = s.Url, Username = s.Username, Password = s.Password, Domain = s.Domain, AuthType = s.AuthType, HomeRealmUri = s.HomeRealmUri, MetadataFile = s.MetadataFile,
-                        ConnectionString = s.ConnectionString, TimeoutMinutes = s.TimeoutMinutes, IgnoreSslErrors = s.IgnoreSslErrors,
+                        ConnectionString = s.ConnectionString, Environment = s.Environment, TimeoutMinutes = s.TimeoutMinutes, IgnoreSslErrors = s.IgnoreSslErrors,
                         ForceHttpsEndpoint = s.ForceHttpsEndpoint, ReadOnly = true, OutputDirectory = s.OutputDirectory
                     });
                 }

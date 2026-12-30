@@ -148,7 +148,7 @@ namespace D365.OnPrem.McpServer.Tools
             if (string.IsNullOrWhiteSpace(targetProfile) || string.Equals(targetProfile, "active", StringComparison.OrdinalIgnoreCase) || string.Equals(targetProfile, Conn.Settings.ProfileName, StringComparison.OrdinalIgnoreCase))
                 return Conn;
             var p = _store.Current.Find(targetProfile) ?? throw new ArgumentException($"Profile '{targetProfile}' not found.");
-            var c = new CrmConnection(CrmSettings.FromProfile(p, Conn.OutputDirectory)) { Backups = Conn.Backups, Activity = Conn.Activity };
+            var c = new CrmConnection(CrmSettings.FromProfile(p, Conn.OutputDirectory)) { Backups = Conn.Backups, Activity = Conn.Activity, Store = _store };
             return c;
         }
 

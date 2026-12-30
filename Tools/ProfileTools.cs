@@ -25,7 +25,7 @@ namespace D365.OnPrem.McpServer.Tools
         }
 
         [McpServerTool(Name = "list_profiles", ReadOnly = true, Idempotent = true)]
-        [Description("List the connection profiles (organizations) set up in the manager page, which one is active, and whether each is read-only or production.")]
+        [Description("List the connection profiles (organizations) set up in the manager page, their environment tag (DEV, QA, UAT, PREPROD, PROD), which one is active, and whether each is read-only. Only the user changes tags and access, in the manager page.")]
         public string ListProfiles() => Run(() =>
         {
             var s = _store.Current;
@@ -38,8 +38,8 @@ namespace D365.OnPrem.McpServer.Tools
                     ["Name"] = p.Name,
                     ["Url"] = p.Url,
                     ["Account"] = p.UseWindowsLogin ? "Windows login" : (string.IsNullOrEmpty(p.Domain) ? "" : p.Domain + "\\") + p.Username,
-                    ["ReadOnly"] = p.EffectiveReadOnly,
-                    ["Production"] = p.Production,
+                    ["Environment"] = p.Environment,
+                    ["ReadOnly"] = p.EffectiveReadOnly || CrmSettings.ForcedReadOnly,
                     ["DefaultSolution"] = p.DefaultSolution,
                     ["BackupMode"] = p.BackupMode
                 }))
@@ -53,7 +53,7 @@ namespace D365.OnPrem.McpServer.Tools
             var p = _store.Current.Find(name) ?? throw new System.ArgumentException($"Profile '{name}' not found. Use list_profiles, or add it in the manager page.");
             _store.Update(s => s.ActiveProfile = p.Name);
             Conn.Reset(CrmSettings.Resolve(_store));
-            return new JObject { ["ActiveProfile"] = p.Name, ["Url"] = p.Url, ["ReadOnly"] = p.EffectiveReadOnly, ["Production"] = p.Production };
+            return new JObject { ["ActiveProfile"] = p.Name, ["Url"] = p.Url, ["Environment"] = p.Environment, ["ReadOnly"] = Conn.ReadOnly };
         });
 
         [McpServerTool(Name = "open_manager", ReadOnly = true, Idempotent = true)]

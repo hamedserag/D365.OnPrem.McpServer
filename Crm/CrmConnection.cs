@@ -10,6 +10,7 @@ using Microsoft.Xrm.Sdk.Metadata;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Xrm.Tooling.Connector;
 using D365.OnPrem.McpServer.Backup;
+using D365.OnPrem.McpServer.Config;
 
 namespace D365.OnPrem.McpServer.Crm
 {
@@ -106,15 +107,43 @@ namespace D365.OnPrem.McpServer.Crm
             }
         }
 
-        public bool ReadOnly => _settings.ReadOnly;
+        /// <summary>Set for connections that may write: access is then read from the saved profile on each write, so turning writes
+        /// off in the manager page also stops other running servers.</summary>
+        public SettingsStore Store { get; set; }
+
+        public bool ReadOnly
+        {
+            get
+            {
+                var saved = Store == null || _settings.ProfileName == null ? null : Store.Current.Find(_settings.ProfileName);
+                if (saved != null) return saved.EffectiveReadOnly || CrmSettings.ForcedReadOnly;
+                // The profile was renamed or deleted since connecting: its access can no longer be confirmed.
+                if (Store != null && _settings.ProfileName != null) return true;
+                return _settings.ReadOnly;
+            }
+        }
+
+        [ThreadStatic] private static string _written;
+
+        /// <summary>The environment a tool call was allowed to change, for its result. Reading it clears it.</summary>
+        public static string TakeWritten()
+        {
+            var w = _written;
+            _written = null;
+            return w;
+        }
 
         public void EnsureWritable(string operation)
         {
-            if (_settings.Production)
-                throw new InvalidOperationException($"'{operation}' is blocked: profile '{_settings.ProfileName}' is marked as production and is always read-only.");
-            if (_settings.ReadOnly)
-                throw new InvalidOperationException($"'{operation}' is blocked because " +
-                    (_settings.ProfileName != null ? $"profile '{_settings.ProfileName}' is read-only (change it in the manager page)." : "the server runs in read-only mode (D365_READ_ONLY=true)."));
+            // The tag may have been changed in the manager page of another running server.
+            var saved = _settings.ProfileName == null ? null : Store?.Current.Find(_settings.ProfileName);
+            if (saved != null) _settings.Environment = saved.Environment;
+            if (ReadOnly)
+                throw new InvalidOperationException($"'{operation}' is blocked: {_settings.Label} is read-only. " +
+                    (CrmSettings.ForcedReadOnly ? "This server runs with D365_READ_ONLY=true."
+                    : _settings.ProfileName != null ? "Only the user can allow changes, in the manager page (open_manager): Edit profile, Access, Read and write."
+                    : "Set D365_READ_ONLY=false in the MCP client configuration to allow changes."));
+            _written = _settings.Label;
         }
 
         public string ResolveSolution(string solutionUniqueName) =>

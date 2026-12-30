@@ -20,7 +20,10 @@ namespace D365.OnPrem.McpServer
 
 Workflow tips:
 - Call connection_info first to confirm the target organization and profile. Organizations are set up as profiles in the local manager page
-  (open_manager gives the link); list_profiles / switch_profile move between them. Production profiles are always read-only.
+  (open_manager gives the link); list_profiles / switch_profile move between them.
+- Every profile can carry an environment tag: DEV, QA, UAT, PREPROD or PROD. A read-only profile (PROD often is) refuses changes; only the user can allow
+  them, in the manager page. Do not look for another way around it. Results of changes name the ""Environment"" they went to: on PROD, tell the user what
+  will change before you change it, and never switch to PROD unless the user asked for it.
 - Before updates and deletes the server backs up what changes (profile backup mode: auto, ask or off). In 'ask' mode a change fails with
   BACKUP_DECISION_REQUIRED: ask the user, call set_backup_decision ('backup' or 'skip'), then repeat the call. Tool results may carry
   ""Warnings"" (backup skipped, storage near its limit): pass those on to the user. list_backups / restore_backup undo changes.
@@ -71,6 +74,7 @@ JSON conventions:
                 builder.Services.AddSingleton<ToolInsights>();
                 builder.Services.AddSingleton(sp => new CrmConnection(sp.GetRequiredService<CrmSettings>())
                 {
+                    Store = sp.GetRequiredService<SettingsStore>(),
                     Backups = sp.GetRequiredService<BackupStore>(),
                     Activity = sp.GetRequiredService<ActivityLog>()
                 });

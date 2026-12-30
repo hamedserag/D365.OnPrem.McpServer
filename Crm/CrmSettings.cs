@@ -26,7 +26,9 @@ namespace D365.OnPrem.McpServer.Crm
         public string OutputDirectory { get; set; }
         /// <summary>Name of the profile these settings came from; null when they came from D365_* variables.</summary>
         public string ProfileName { get; set; }
-        public bool Production { get; set; }
+        /// <summary>DEV, QA, UAT, PREPROD or PROD; null when not tagged.</summary>
+        public string Environment { get; set; }
+        public bool Production => EnvironmentTag.IsProd(Environment);
         public string BackupMode { get; set; } = "auto";
 
         /// <summary>
@@ -58,8 +60,8 @@ namespace D365.OnPrem.McpServer.Crm
                 MetadataFile = string.IsNullOrWhiteSpace(p.MetadataFile) ? null : p.MetadataFile.Trim(),
                 TimeoutMinutes = p.TimeoutMinutes > 0 ? p.TimeoutMinutes : 20,
                 // D365_READ_ONLY=true can only tighten a profile (e.g. for a local agent), never loosen it.
-                ReadOnly = p.EffectiveReadOnly || IsTrue(Env("D365_READ_ONLY")),
-                Production = p.Production,
+                ReadOnly = p.EffectiveReadOnly || ForcedReadOnly,
+                Environment = p.Environment,
                 IgnoreSslErrors = p.IgnoreSslErrors,
                 ForceHttpsEndpoint = p.ForceHttpsEndpoint,
                 DefaultSolution = string.IsNullOrWhiteSpace(p.DefaultSolution) ? null : p.DefaultSolution.Trim(),
@@ -71,6 +73,9 @@ namespace D365.OnPrem.McpServer.Crm
 
         public static CrmSettings FromEnvironment()
         {
+            string tag = null;
+            try { tag = EnvironmentTag.Parse(Env("D365_ENVIRONMENT")); }
+            catch (ArgumentException ex) { Console.Error.WriteLine("D365_ENVIRONMENT ignored: " + ex.Message); }
             return new CrmSettings
             {
                 ConnectionString = Env("D365_CONNECTION_STRING"),
@@ -82,7 +87,9 @@ namespace D365.OnPrem.McpServer.Crm
                 HomeRealmUri = Env("D365_HOME_REALM_URI"),
                 MetadataFile = Env("D365_METADATA_FILE"),
                 TimeoutMinutes = int.TryParse(Env("D365_TIMEOUT_MINUTES"), out var t) && t > 0 ? t : 20,
-                ReadOnly = IsTrue(Env("D365_READ_ONLY")),
+                Environment = tag,
+                // PROD is written to only after an explicit D365_READ_ONLY=false; everything else is writable unless told otherwise.
+                ReadOnly = ForcedReadOnly || (EnvironmentTag.IsProd(tag) && Env("D365_READ_ONLY") == null),
                 IgnoreSslErrors = IsTrue(Env("D365_IGNORE_SSL_ERRORS")),
                 ForceHttpsEndpoint = IsTrue(Env("D365_FORCE_HTTPS_ENDPOINT")),
                 DefaultSolution = Env("D365_DEFAULT_SOLUTION"),
@@ -92,11 +99,17 @@ namespace D365.OnPrem.McpServer.Crm
             };
         }
 
+        /// <summary>D365_READ_ONLY=true: this server instance never writes, whatever a profile allows.</summary>
+        public static bool ForcedReadOnly => IsTrue(Env("D365_READ_ONLY"));
+
+        /// <summary>"PROD (Contoso)", for messages and results.</summary>
+        public string Label => EnvironmentTag.Describe(Environment, ProfileName);
+
         public bool HasConnectionInfo => !string.IsNullOrWhiteSpace(ConnectionString) || !string.IsNullOrWhiteSpace(Url);
 
         private static string Env(string name)
         {
-            var v = Environment.GetEnvironmentVariable(name);
+            var v = System.Environment.GetEnvironmentVariable(name);
             return string.IsNullOrWhiteSpace(v) ? null : v.Trim();
         }
 

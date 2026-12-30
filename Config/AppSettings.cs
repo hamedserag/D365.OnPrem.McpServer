@@ -9,6 +9,10 @@ namespace D365.OnPrem.McpServer.Config
     /// <summary>Settings shared by the MCP server and its manager page: %APPDATA%\D365McpServer\settings.json.</summary>
     public sealed class AppSettings
     {
+        public const int CurrentVersion = 2;
+
+        /// <summary>Version of the settings format. Files without it come from before environment tags; see <see cref="SettingsStore"/>.</summary>
+        public int SettingsVersion { get; set; } = CurrentVersion;
         public string ActiveProfile { get; set; }
         public int ManagerPort { get; set; } = 8790;
         public BackupSettings Backup { get; set; } = new BackupSettings();
@@ -34,9 +38,16 @@ namespace D365.OnPrem.McpServer.Config
         /// for deployments where a proxy/WAF blocks the ?wsdl metadata URLs but allows normal SOAP calls.
         /// </summary>
         public string MetadataFile { get; set; }
-        public bool ReadOnly { get; set; } = true;
-        /// <summary>Production profiles are always read-only, whatever ReadOnly says.</summary>
-        public bool Production { get; set; }
+        /// <summary>DEV, QA, UAT, PREPROD or PROD; null when not tagged yet.</summary>
+        public string Environment { get; set; }
+        /// <summary>Same as Environment = PROD. Kept in the file so that an older server still treats the profile as production.</summary>
+        public bool Production
+        {
+            get => EnvironmentTag.IsProd(Environment);
+            set { if (value && string.IsNullOrWhiteSpace(Environment)) Environment = EnvironmentTag.Prod; }
+        }
+        /// <summary>The access chosen for this profile. Not chosen (null) means read and write, except on PROD, where writes need an explicit false.</summary>
+        public bool? ReadOnly { get; set; }
         public string DefaultSolution { get; set; }
         public bool ForceHttpsEndpoint { get; set; }
         public bool IgnoreSslErrors { get; set; }
@@ -50,7 +61,7 @@ namespace D365.OnPrem.McpServer.Config
 
         public string TestCredentialTarget(string key) => CredentialTarget + ":test:" + key.ToLowerInvariant();
 
-        [JsonIgnore] public bool EffectiveReadOnly => Production || ReadOnly;
+        [JsonIgnore] public bool EffectiveReadOnly => ReadOnly ?? Production;
         [JsonIgnore] public string CredentialTarget => CredentialStore.TargetFor(Name);
     }
 
@@ -132,15 +143,29 @@ namespace D365.OnPrem.McpServer.Config
             if (!File.Exists(FilePath)) return new AppSettings();
             try
             {
-                var s = JsonConvert.DeserializeObject<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+                var text = File.ReadAllText(FilePath);
+                var s = JsonConvert.DeserializeObject<AppSettings>(text) ?? new AppSettings();
                 s.Profiles = s.Profiles ?? new List<Profile>();
                 s.Backup = s.Backup ?? new BackupSettings();
+                if (Newtonsoft.Json.Linq.JToken.Parse(text) is Newtonsoft.Json.Linq.JObject raw && raw["SettingsVersion"] == null) KeepOldAccess(s);
+                foreach (var p in s.Profiles) p.Environment = EnvironmentTag.Parse(p.Environment);
                 return s;
             }
             catch (Exception ex)
             {
                 throw new InvalidOperationException($"Settings file '{FilePath}' is not valid JSON: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Files from before environment tags: nothing becomes writable by itself. Production profiles were always read-only
+        /// whatever ReadOnly said, and a missing ReadOnly meant read-only.
+        /// </summary>
+        private static void KeepOldAccess(AppSettings s)
+        {
+            foreach (var p in s.Profiles)
+                if (p.Production || p.ReadOnly == null) p.ReadOnly = true;
+            s.SettingsVersion = AppSettings.CurrentVersion;
         }
 
         private static void Validate(AppSettings s)
@@ -152,6 +177,7 @@ namespace D365.OnPrem.McpServer.Config
                     throw new ArgumentException($"Profile name '{p.Name}' contains characters that are not allowed.");
                 if (!Uri.TryCreate(p.Url?.Trim(), UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttp && u.Scheme != Uri.UriSchemeHttps))
                     throw new ArgumentException($"Profile '{p.Name}' needs a valid http(s) organization URL.");
+                p.Environment = EnvironmentTag.Parse(p.Environment);
                 var mode = (p.BackupMode ?? "auto").Trim().ToLowerInvariant();
                 if (mode != "auto" && mode != "ask" && mode != "off") throw new ArgumentException("BackupMode must be auto, ask or off.");
                 p.BackupMode = mode;

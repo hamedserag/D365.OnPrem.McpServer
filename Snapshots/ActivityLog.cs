@@ -14,18 +14,24 @@ namespace D365.OnPrem.McpServer.Backup
         private const long MaxBytes = 5 * 1024 * 1024;
         private readonly object _sync = new object();
         private readonly string _path;
+        private readonly SettingsStore _settings;
 
         public ActivityLog(SettingsStore settings)
         {
+            _settings = settings;
             _path = Path.Combine(settings.Directory, "activity.jsonl");
         }
 
         public void Write(string profile, string operation, string target, bool ok, string error, string backupId)
         {
+            string environment = null;
+            try { environment = profile != null ? _settings.Current.Find(profile)?.Environment : Crm.CrmSettings.FromEnvironment().Environment; }
+            catch { /* logging must never break a CRM call */ }
             var line = new JObject
             {
                 ["Time"] = DateTime.UtcNow.ToString("o"),
                 ["Profile"] = profile ?? "(environment)",
+                ["Environment"] = environment,
                 ["Operation"] = operation,
                 ["Target"] = target,
                 ["Ok"] = ok,

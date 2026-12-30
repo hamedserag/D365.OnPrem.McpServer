@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using D365.OnPrem.McpServer.Backup;
 using D365.OnPrem.McpServer.Crm;
 using D365.OnPrem.McpServer.Json;
 using D365.OnPrem.McpServer.Sdk;
@@ -103,6 +104,7 @@ namespace D365.OnPrem.McpServer.Tools
 
                 _ = Conn.Client; // connect before building so entity metadata can be used for value coercion
                 var request = SdkMessageBuilder.Build(Json, message, JsonArg.ToObject(parameters, nameof(parameters)));
+                Conn.Backups?.BeforeBatch(WriteClassifier.Batch(request), Conn);
                 var response = Conn.Execute(request);
                 if (IsMetadataChange(name)) Conn.InvalidateMetadata();
 

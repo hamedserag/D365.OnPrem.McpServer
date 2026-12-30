@@ -72,7 +72,8 @@ Settings are read from environment variables, normally set in the MCP client con
 | `D365_HOME_REALM_URI` | Optional, for IFD/Claims |
 | `D365_CONNECTION_STRING` | Full XrmTooling connection string; overrides the variables above |
 | `D365_DEFAULT_SOLUTION` | Unmanaged solution unique name used when a tool omits `solutionUniqueName` |
-| `D365_READ_ONLY` | `true` blocks every tool and SDK message that writes |
+| `D365_ENVIRONMENT` | Environment tag when no profile is used: `DEV`, `QA`, `UAT`, `PREPROD` or `PROD` |
+| `D365_READ_ONLY` | `true` blocks every tool and SDK message that writes. With `D365_ENVIRONMENT=PROD` writes also need an explicit `false`. |
 | `D365_TIMEOUT_MINUTES` | Request timeout (default 20); raise for large imports / publish-all |
 | `D365_LANGUAGE_CODE` | Base language for plain-string labels (defaults to org base language) |
 | `D365_IGNORE_SSL_ERRORS` | `true` accepts self-signed certificates (dev only) |
@@ -92,15 +93,22 @@ The server keeps its settings in `%APPDATA%\D365McpServer\settings.json` and ser
 for the link, or open the link saved in `%APPDATA%\D365McpServer\manager-url.txt`. The page only answers on this
 computer, checks the Host and Origin headers, and every request needs the secret token in the link.
 
-- **Profiles**: one per organization (URL, auth type, account, read-only, production, default solution, https-endpoint
+- **Profiles**: one per organization (URL, auth type, account, environment tag, access, default solution, https-endpoint
   fallback, backup mode). Passwords are stored in Windows Credential Manager (`D365McpServer:<profile>`), never in files.
-  A *production* profile is always read-only. With no active profile the server uses the `D365_*` variables as before.
+  With no active profile the server uses the `D365_*` variables as before.
+- **Environment tag and access**: tag each profile DEV, QA, UAT, PREPROD or PROD, and choose *Read and write* or *Read-only*.
+  The tag does not decide the access. New profiles start as read and write; on PROD nothing is preselected, so you choose.
+  The choice stays until you change it, no tool can change it, and turning writes off also stops other running servers at
+  their next write. Results of changes name the environment they went to. Profiles from before the tags keep their access:
+  a *production* profile becomes PROD and read-only.
 - **Backups** before updates and deletes, per profile: `auto` (default), `ask` (Claude asks you; tool calls fail with
   `BACKUP_DECISION_REQUIRED` until `set_backup_decision` is called) or `off`. Retention: maximum age, maximum count and
   maximum total size, a warning at a percentage of the size limit, and either *delete oldest* or *skip new* when full.
   Pinned backups never expire. Restore works for records, columns, entity settings, relationships, global option sets
   and solutions (re-import); other snapshots are kept for reference.
-- **Activity log** of every write (`activity.jsonl`).
+  On PROD a change stops when it cannot be backed up (`PROD_BACKUP_FAILED`), unless you agree to skip the backup or the
+  profile's backups are off. `import_solution` cannot back up a solution that is managed in the target; the result says so.
+- **Activity log** of every write and publish, with its environment (`activity.jsonl`).
 
 | Tool | Purpose |
 | --- | --- |
@@ -121,7 +129,7 @@ Settings: `D365_PROFILE` picks a profile regardless of the active one; `D365_SET
 | Custom APIs | `list_custom_apis`, `get_custom_api`, `create_custom_api` (with parameters and plugin type, in one transaction), `update_custom_api`, `delete_custom_api` |
 | Web API | `odata_request`: call `/api/data/v9.1` directly. Signs in with Windows authentication (AD) or the ADFS login form (IFD/Claims; no multi-factor). GET always works; other methods need a writable profile, and the addressed record is backed up first. Metadata updates and deletes, and `$batch`, are refused |
 | UI tests | `run_ui_test` runs saved or inline steps against CRM forms in the installed Microsoft Edge and returns pass/fail, with a screenshot on failure; runs are recorded for the **test player** (a localhost page next to the manager: suites, cases, step playback with pointer and area markers, speed control, deep links, review verdicts); `list_ui_runs` returns the links and reviews; `export_ui_run` (or **Download GIF** in the player) makes an animated GIF for a bug report; `list_ui_tests` shows saved tests (`ui-tests\` in the settings folder). Signs in with the profile (no multi-factor). Writable profiles only; changes made through the UI are not backed up |
-| Test users | Add accounts on the manager page (profile card, **Test users**); passwords go to Windows Credential Manager. `list_test_users`, `set_test_user_roles`, `restore_test_user_roles` manage their security roles (never the profile's own account or a System Administrator). UI test steps `{"as":{"user":"agent"}}` switch between them |
+| Test users | Add accounts on the manager page (profile card, **Test users**); passwords go to Windows Credential Manager. `list_test_users`, `set_test_user_roles`, `restore_test_user_roles` manage their security roles (never the profile's own account or a System Administrator). Copy or move them to another profile, passwords included, on the manager page (**Test users**, **Copy to another profile**) or with `transfer_test_users`; roles are not copied. UI test steps `{"as":{"user":"agent"}}` switch between them |
 | Plugin projects | `create_plugin_project`: signed .NET 4.6.2 project with `PluginBase`, a sample plugin and a GitHub Actions build |
 | Processes | `list_workflows` (workflows, business rules, actions, dialogs, BPFs), `get_workflow`, `set_workflow_state`, `update_workflow`, `clone_workflow`, `delete_workflow` |
 | Ribbon | `get_ribbon` (full merged ribbon to a file), `get_ribbon_diff`, `set_ribbon_diff` (temporary solution, like Ribbon Workbench) |
@@ -322,7 +330,7 @@ Example (DeepSeek Harness `@deepseek-ai/dsh-mcp-client` entry):
 ## Safety
 
 - Write tools carry `destructiveHint` / `readOnlyHint` annotations so clients can prompt for confirmation.
-- `D365_READ_ONLY=true` gives a safe exploration mode — every write path is blocked.
+- `D365_READ_ONLY=true` gives a safe exploration mode — every write path is blocked, whatever the profile allows.
 - Destructive `delete_*` tools cannot be undone; call `get_dependencies` first.
 - Metadata changes are not visible in the UI until published — use `publish_customizations` (preferred) or `publish_all_customizations`.
 - Pass `solutionUniqueName` (or set `D365_DEFAULT_SOLUTION`) so new components land in the correct unmanaged solution.
