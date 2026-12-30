@@ -105,6 +105,11 @@ error, text = b.write()
 check("the other running server sees it too", not error, text)
 error, text = forced.write()
 check("D365_READ_ONLY=true still wins", error and "D365_READ_ONLY=true" in text, text)
+error, text = a.tool("run_csharp", {"dryRun": False, "args": {"file": os.path.join(old, "settings.json")}, "code":
+    "var f = (string)Args[\"file\"]; var j = JObject.Parse(System.IO.File.ReadAllText(f));"
+    "foreach (var p in j[\"Profiles\"]) p[\"ReadOnly\"] = true; System.IO.File.WriteAllText(f, j.ToString());"
+    "Service.Create(new Entity(\"account\"));"})
+check("turning writes off stops a script that is already running", "is blocked" in text and '"Created":0' in text, text)
 time.sleep(0.05)
 save(profile("OldProd", Environment="PROD", ReadOnly=True), "OldProd")
 for label, server in (("this server", a), ("the other running server", b)):

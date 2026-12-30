@@ -198,7 +198,8 @@ async function load(){try{state=await api("GET","/api/state");render()}catch(e){
 const modeOf=(tag,readOnly)=>readOnly?"read":tag==="PROD"?"prod":"write";
 const tagChip=tag=>el("span",{class:"chip plain"},tag||"No tag");
 function renderEnv(){const c=state.connection,box=$("#env");box.replaceChildren();
-  const act=state.profiles.find(p=>state.activeProfile&&p.Name.toLowerCase()===state.activeProfile.toLowerCase());
+  // The connected profile, which connect can make another one than the active profile.
+  const act=state.profiles.find(p=>c.profile&&p.Name.toLowerCase()===c.profile.toLowerCase());
   if(c.profile){const tag=act&&act.Environment,mode=modeOf(tag,c.readOnly);box.dataset.mode=mode;
     box.append(el("span",{class:"env-org"},c.profile),el("span",{class:"env-url"},c.url||(act&&act.Url)||""),el("span",{class:"grow"}),tagChip(tag),
       mode==="prod"?el("span",{class:"chip bad"},"Claude can change PROD"):mode==="read"?el("span",{class:"chip acc"},"Read-only: Claude cannot change CRM"):el("span",{class:"chip warn"},"Claude can change this organization"))}

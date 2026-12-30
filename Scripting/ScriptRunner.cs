@@ -42,8 +42,8 @@ namespace D365.OnPrem.McpServer.Scripting
                     throw new InvalidOperationException($"Profile '{settings.ProfileName}' is read-only; only a dry run is allowed.");
                 result["Profile"] = settings.ProfileName;
 
-                var conn = new CrmConnection(settings);
-                globals = new ScriptGlobals(new GuardedService(() => conn.Client, dryRun, Path.Combine(folder, "changes.jsonl")), dryRun,
+                var conn = new CrmConnection(settings) { Store = store };
+                globals = new ScriptGlobals(new GuardedService(() => conn.Client, dryRun ? (Action<string>)null : conn.EnsureWritable, Path.Combine(folder, "changes.jsonl")), dryRun,
                     File.Exists(Path.Combine(folder, "args.json")) ? JObject.Parse(File.ReadAllText(Path.Combine(folder, "args.json"))) : new JObject(),
                     Path.Combine(folder, "log.txt"));
 
@@ -159,10 +159,18 @@ namespace D365.OnPrem.McpServer.Scripting
         private readonly Lazy<IOrganizationService> _lazy;
         private IOrganizationService _inner => _lazy.Value;
         private readonly bool _dry;
+        private readonly Action<string> _ensureWritable;
         private readonly string _changes;
         private int _created, _updated, _deleted, _associated, _other, _read;
 
-        public GuardedService(Func<IOrganizationService> connect, bool dry, string changesFile) { _lazy = new Lazy<IOrganizationService>(connect); _dry = dry; _changes = changesFile; }
+        /// <param name="ensureWritable">Called before every write, so turning writes off in the manager page also stops a running script; null for a dry run.</param>
+        public GuardedService(Func<IOrganizationService> connect, Action<string> ensureWritable, string changesFile)
+        {
+            _lazy = new Lazy<IOrganizationService>(connect);
+            _ensureWritable = ensureWritable;
+            _dry = ensureWritable == null;
+            _changes = changesFile;
+        }
 
         public JObject Counts() => new JObject
         {
@@ -184,6 +192,7 @@ namespace D365.OnPrem.McpServer.Scripting
 
         public Guid Create(Entity entity)
         {
+            _ensureWritable?.Invoke("script create");
             _created++;
             var id = _dry ? Guid.NewGuid() : _inner.Create(entity);
             Record("create", new JObject { ["entity"] = entity.LogicalName, ["id"] = id.ToString(), ["values"] = ScriptGlobals.Plain(entity) });
@@ -192,6 +201,7 @@ namespace D365.OnPrem.McpServer.Scripting
 
         public void Update(Entity entity)
         {
+            _ensureWritable?.Invoke("script update");
             _updated++;
             Record("update", new JObject
             {
@@ -203,6 +213,7 @@ namespace D365.OnPrem.McpServer.Scripting
 
         public void Delete(string entityName, Guid id)
         {
+            _ensureWritable?.Invoke("script delete");
             _deleted++;
             Record("delete", new JObject { ["entity"] = entityName, ["id"] = id.ToString(), ["before"] = Before(entityName, id, new ColumnSet(true)) });
             if (!_dry) _inner.Delete(entityName, id);
@@ -210,6 +221,7 @@ namespace D365.OnPrem.McpServer.Scripting
 
         public void Associate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities)
         {
+            _ensureWritable?.Invoke("script associate");
             _associated++;
             Record("associate", new JObject { ["entity"] = entityName, ["id"] = entityId.ToString(), ["relationship"] = relationship.SchemaName, ["count"] = relatedEntities.Count });
             if (!_dry) _inner.Associate(entityName, entityId, relationship, relatedEntities);
@@ -217,6 +229,7 @@ namespace D365.OnPrem.McpServer.Scripting
 
         public void Disassociate(string entityName, Guid entityId, Relationship relationship, EntityReferenceCollection relatedEntities)
         {
+            _ensureWritable?.Invoke("script disassociate");
             _associated++;
             Record("disassociate", new JObject { ["entity"] = entityName, ["id"] = entityId.ToString(), ["relationship"] = relationship.SchemaName, ["count"] = relatedEntities.Count });
             if (!_dry) _inner.Disassociate(entityName, entityId, relationship, relatedEntities);
@@ -235,6 +248,7 @@ namespace D365.OnPrem.McpServer.Scripting
                 _read++;
                 return _inner.Execute(request);
             }
+            _ensureWritable?.Invoke("script " + name);
             _other++;
             Record("execute", new JObject { ["request"] = name, ["parameters"] = new JArray(request.Parameters.Keys) });
             return _dry ? new OrganizationResponse { ResponseName = name } : _inner.Execute(request);
