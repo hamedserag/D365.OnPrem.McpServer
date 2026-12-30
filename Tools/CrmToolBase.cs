@@ -24,10 +24,11 @@ namespace D365.OnPrem.McpServer.Tools
 
         protected string Run(Func<object> action)
         {
+            CrmConnection.TakeWritten();
             try
             {
                 var result = action();
-                var text = result as string ?? Json.Serialize(result);
+                var text = NameEnvironment(result as string ?? Json.Serialize(result), CrmConnection.TakeWritten());
                 var warnings = Conn.Backups?.DrainWarnings();
                 if (warnings == null || warnings.Count == 0) return text;
                 JToken parsed;
@@ -46,6 +47,14 @@ namespace D365.OnPrem.McpServer.Tools
                 var message = Conn.Scrub(wrapped.Message);
                 throw new McpException((ColumnHint.Explain(Conn, message) ?? message) + suffix, wrapped);
             }
+        }
+
+        /// <summary>Results of calls that may have changed CRM say which environment, so a change in the wrong place is noticed.</summary>
+        private static string NameEnvironment(string text, string environment)
+        {
+            if (environment == null || text == null || !text.StartsWith("{", StringComparison.Ordinal)) return text;
+            var rest = text.Substring(1);
+            return "{\"Environment\":" + Newtonsoft.Json.JsonConvert.ToString(environment) + (rest.TrimStart().StartsWith("}", StringComparison.Ordinal) ? string.Empty : ",") + rest;
         }
 
         protected string Write(string operation, Func<object> action) => Run(() =>

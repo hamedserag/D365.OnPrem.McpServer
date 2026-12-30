@@ -1,4 +1,7 @@
 using System.ComponentModel;
+using System.Data.Common;
+using System.Linq;
+using D365.OnPrem.McpServer.Config;
 using D365.OnPrem.McpServer.Crm;
 using D365.OnPrem.McpServer.Json;
 using Microsoft.Crm.Sdk.Messages;
@@ -11,7 +14,9 @@ namespace D365.OnPrem.McpServer.Tools
     [McpServerToolType]
     public sealed class ConnectionTools : CrmToolBase
     {
-        public ConnectionTools(CrmConnection conn, SdkJson json) : base(conn, json) { }
+        private readonly SettingsStore _store;
+
+        public ConnectionTools(CrmConnection conn, SdkJson json, SettingsStore store) : base(conn, json) { _store = store; }
 
         [McpServerTool(Name = "connect", Idempotent = true, OpenWorld = true)]
         [Description("Connect (or reconnect) to an on-premises Dynamics 365 CRM organization with username/password. " +
@@ -39,6 +44,14 @@ namespace D365.OnPrem.McpServer.Tools
                         "Connecting to a different organization URL requires an explicit password (or a connection string with credentials); " +
                         "the configured D365_PASSWORD is only sent to the configured D365_URL.");
 
+                // A saved profile for the same organization brings its name, tag, access and backup mode, so connecting
+                // by address never gets around them.
+                var address = !string.IsNullOrWhiteSpace(connectionString) ? UrlOf(connectionString) : url ?? current.Url;
+                var same = SameOrganization(address, current.Url ?? UrlOf(current.ConnectionString));
+                var saved = _store.Current.Profiles.Where(p => SameOrganization(p.Url, address)).ToList();
+                var profile = saved.FirstOrDefault(p => same && string.Equals(p.Name, current.ProfileName, System.StringComparison.OrdinalIgnoreCase))
+                              ?? saved.OrderByDescending(p => p.Production).ThenByDescending(p => p.EffectiveReadOnly).FirstOrDefault();
+
                 var settings = new CrmSettings
                 {
                     ConnectionString = connectionString,
@@ -51,7 +64,10 @@ namespace D365.OnPrem.McpServer.Tools
                     // The saved WSDL describes one server; never reuse it for a different URL.
                     MetadataFile = targetsOtherServer ? null : current.MetadataFile,
                     TimeoutMinutes = current.TimeoutMinutes,
-                    ReadOnly = current.ReadOnly,
+                    ReadOnly = profile != null ? profile.EffectiveReadOnly || CrmSettings.ForcedReadOnly : current.ReadOnly,
+                    ProfileName = profile?.Name,
+                    Environment = profile != null ? profile.Environment : same ? current.Environment : null,
+                    BackupMode = profile?.BackupMode ?? (same ? current.BackupMode : "auto"),
                     IgnoreSslErrors = current.IgnoreSslErrors,
                     ForceHttpsEndpoint = current.ForceHttpsEndpoint,
                     DefaultSolution = current.DefaultSolution,
@@ -61,6 +77,22 @@ namespace D365.OnPrem.McpServer.Tools
                 Conn.Connect(settings);
                 return Info();
             });
+        }
+
+        private static bool SameOrganization(string a, string b) =>
+            SameServer(a, b) && string.Equals(new System.Uri(a.Trim()).AbsolutePath.Trim('/'), new System.Uri(b.Trim()).AbsolutePath.Trim('/'), System.StringComparison.OrdinalIgnoreCase);
+
+        private static string UrlOf(string connectionString)
+        {
+            if (string.IsNullOrWhiteSpace(connectionString)) return null;
+            try
+            {
+                var b = new DbConnectionStringBuilder { ConnectionString = connectionString };
+                foreach (var key in new[] { "Url", "ServiceUri", "Service Uri", "Server" })
+                    if (b.TryGetValue(key, out var v)) return v as string;
+            }
+            catch (System.ArgumentException) { /* the sign-in reports a malformed string */ }
+            return null;
         }
 
         private static bool SameServer(string a, string b)
@@ -74,7 +106,7 @@ namespace D365.OnPrem.McpServer.Tools
         }
 
         [McpServerTool(Name = "connection_info", ReadOnly = true, Idempotent = true)]
-        [Description("Show the connected organization, CRM version, current user (WhoAmI), base language and server mode (read-only, default solution).")]
+        [Description("Show the connected organization, CRM version, current user (WhoAmI), environment tag, base language and server mode (read-only, default solution).")]
         public string ConnectionInfo() => Run(Info);
 
         private JObject Info()
@@ -94,7 +126,7 @@ namespace D365.OnPrem.McpServer.Tools
             return new JObject
             {
                 ["Profile"] = Conn.Settings.ProfileName ?? "(Claude config / D365_* variables)",
-                ["Production"] = Conn.Settings.Production,
+                ["Environment"] = Conn.Settings.Environment,
                 ["BackupMode"] = Conn.Settings.BackupMode,
                 ["Organization"] = orgName,
                 ["OrganizationUniqueName"] = client.ConnectedOrgUniqueName,

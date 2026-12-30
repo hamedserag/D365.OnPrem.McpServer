@@ -38,8 +38,8 @@ namespace D365.OnPrem.McpServer.Scripting
                     var profile = store.Current.Find(profileName) ?? throw new ArgumentException($"No profile named '{profileName}'.");
                     settings = CrmSettings.FromProfile(profile);
                 }
-                if (!dryRun && (settings.Production || settings.ReadOnly))
-                    throw new InvalidOperationException($"Profile '{settings.ProfileName}' is read-only or production; only a dry run is allowed.");
+                if (!dryRun && (settings.ReadOnly))
+                    throw new InvalidOperationException($"Profile '{settings.ProfileName}' is read-only; only a dry run is allowed.");
                 result["Profile"] = settings.ProfileName;
 
                 var conn = new CrmConnection(settings);

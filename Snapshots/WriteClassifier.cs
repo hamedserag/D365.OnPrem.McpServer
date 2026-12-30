@@ -33,7 +33,9 @@ namespace D365.OnPrem.McpServer.Backup
             if (request is ExecuteMultipleRequest em)
                 return new WriteInfo { Operation = "ExecuteMultiple", Target = em.Requests?.Count + " requests (not snapshotted)", ChangesExisting = false };
             var name = request.RequestName ?? request.GetType().Name;
-            if (Sdk.SdkMessageBuilder.IsReadOnlyMessage(name) || name == "PublishXml" || name == "PublishAllXml") return null;
+            if (Sdk.SdkMessageBuilder.IsReadOnlyMessage(name)) return null;
+            if (name == "PublishXml" || name == "PublishAllXml")
+                return new WriteInfo { Operation = name, Target = PublishTarget(request), ChangesExisting = false };
 
             switch (request)
             {
@@ -83,6 +85,26 @@ namespace D365.OnPrem.McpServer.Backup
                 if (v is Guid g && key == "RoleId") return Record(name, "role", g);
             }
             return new WriteInfo { Operation = name, Target = "(no single target)", ChangesExisting = false };
+        }
+
+        private static string PublishTarget(OrganizationRequest request)
+        {
+            var xml = request.Parameters.Contains("ParameterXml") ? request.Parameters["ParameterXml"] as string : null;
+            if (string.IsNullOrEmpty(xml)) return "all customizations";
+            try
+            {
+                var items = System.Xml.Linq.XElement.Parse(xml).Elements().SelectMany(g => g.Elements()).Select(e => e.Name.LocalName + " " + e.Value).ToList();
+                return string.Join(", ", items.Take(10)) + (items.Count > 10 ? $" and {items.Count - 10} more" : string.Empty);
+            }
+            catch (System.Xml.XmlException) { return "selected components"; }
+        }
+
+        /// <summary>The changes inside an ExecuteMultiple or ExecuteTransaction request; empty for anything else.</summary>
+        public static System.Collections.Generic.IList<WriteInfo> Batch(OrganizationRequest request)
+        {
+            if (request is ExecuteAsyncRequest ea) request = ea.Request;
+            var inner = request is ExecuteMultipleRequest em ? em.Requests : request is ExecuteTransactionRequest et ? et.Requests : null;
+            return inner == null ? new WriteInfo[0] : inner.Select(Describe).Where(w => w != null && w.ChangesExisting && w.Kind != SnapshotKind.None).ToArray();
         }
 
         private static WriteInfo Record(string op, string entity, Guid id) => new WriteInfo

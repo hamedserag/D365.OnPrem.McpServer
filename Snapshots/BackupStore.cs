@@ -83,9 +83,12 @@ namespace D365.OnPrem.McpServer.Backup
                 if (decision == "skip") return null;
             }
 
+            else if (SkipAllowed(conn)) return null;
+
             var b = _settings.Current.Backup;
             if (b.OnFull == "skipNew" && TotalBytes() >= (long)b.MaxTotalMB * 1024 * 1024)
             {
+                if (conn.Settings.Production) throw NoBackup(info.Operation, info.Target, conn, $"backups have reached the {b.MaxTotalMB} MB limit");
                 Warn($"Backup skipped for {info.Operation} {info.Target}: backups have reached the {b.MaxTotalMB} MB limit (setting: skip new backups).");
                 return null;
             }
@@ -98,10 +101,35 @@ namespace D365.OnPrem.McpServer.Backup
             }
             catch (Exception ex)
             {
-                // Backups are preferred, not required: report and let the change go ahead.
+                if (conn.Settings.Production) throw NoBackup(info.Operation, info.Target, conn, conn.Scrub(ex.Message));
+                // Outside PROD backups are preferred, not required: report and let the change go ahead.
                 Warn($"Backup failed for {info.Operation} {info.Target}, the change went ahead without one: {conn.Scrub(ex.Message)}");
                 return null;
             }
+        }
+
+        /// <summary>On PROD the user can answer 'skip' to go ahead when a backup is not possible.</summary>
+        private bool SkipAllowed(CrmConnection conn) => conn.Settings.Production && TakeDecision(conn.Settings.ProfileName) == "skip";
+
+        private static InvalidOperationException NoBackup(string operation, string target, CrmConnection conn, string reason) =>
+            new InvalidOperationException($"PROD_BACKUP_FAILED: {operation} of {target} was stopped and nothing changed in {conn.Settings.Label}, because it could not be backed up first: {reason}. " +
+                "Tell the user. Only if they agree to go ahead without a backup, call set_backup_decision with 'skip' and repeat the call.");
+
+        private const int MaxBatchSnapshots = 20;
+
+        /// <summary>Snapshot what a batch request (ExecuteMultiple, ExecuteTransaction) changes, item by item.</summary>
+        public void BeforeBatch(IList<WriteInfo> changes, CrmConnection conn)
+        {
+            if (changes.Count == 0 || (conn.Settings.BackupMode ?? "auto").ToLowerInvariant() == "off") return;
+            if (changes.Count > MaxBatchSnapshots)
+            {
+                // One backup per item would push every older backup out of the retention limits.
+                var target = $"{changes.Count} items";
+                if (conn.Settings.Production && !SkipAllowed(conn)) throw NoBackup("a batch", target, conn, $"a batch is backed up only up to {MaxBatchSnapshots} changes; send smaller batches");
+                Warn($"The batch changes {target} and was not backed up (limit {MaxBatchSnapshots}). Send smaller batches to have each change backed up.");
+                return;
+            }
+            foreach (var change in changes) BeforeWrite(change, conn);
         }
 
         private string Snapshot(WriteInfo info, CrmConnection conn)
@@ -136,7 +164,12 @@ namespace D365.OnPrem.McpServer.Backup
                     var q = new QueryExpression("solution") { ColumnSet = new ColumnSet("ismanaged"), TopCount = 1 };
                     q.Criteria.AddCondition("uniquename", ConditionOperator.Equal, zipName);
                     var existing = conn.RetrieveMultiple(q).Entities.FirstOrDefault();
-                    if (existing == null || existing.GetAttributeValue<bool>("ismanaged")) return null; // new or managed: nothing unmanaged to keep
+                    if (existing == null) return null; // new here: nothing to keep
+                    if (existing.GetAttributeValue<bool>("ismanaged"))
+                    {
+                        Warn($"No backup was made of solution {zipName}: it is managed here, and CRM cannot export an installed managed solution. Keep the package that was imported before.");
+                        return null;
+                    }
                     zip = conn.Execute<ExportSolutionResponse>(new ExportSolutionRequest { SolutionName = zipName, Managed = false }).ExportSolutionFile;
                     restorable = true;
                     break;
@@ -220,9 +253,11 @@ namespace D365.OnPrem.McpServer.Backup
                 if (decision == null) throw new BackupDecisionRequiredException($"{ids.Count} {entity} records ({operation})");
                 if (decision == "skip") return null;
             }
+            else if (SkipAllowed(conn)) return null;
             var b = _settings.Current.Backup;
             if (b.OnFull == "skipNew" && TotalBytes() >= (long)b.MaxTotalMB * 1024 * 1024)
             {
+                if (conn.Settings.Production) throw NoBackup(operation, $"{ids.Count} {entity} records", conn, $"backups have reached the {b.MaxTotalMB} MB limit");
                 Warn($"Backup skipped for {operation} of {ids.Count} {entity} records: backups have reached the {b.MaxTotalMB} MB limit.");
                 return null;
             }
@@ -263,6 +298,7 @@ namespace D365.OnPrem.McpServer.Backup
             }
             catch (Exception ex) when (!(ex is BackupDecisionRequiredException))
             {
+                if (conn.Settings.Production) throw NoBackup(operation, $"{ids.Count} {entity} records", conn, conn.Scrub(ex.Message));
                 Warn($"Backup failed for {operation} of {ids.Count} {entity} records, the change went ahead without one: {conn.Scrub(ex.Message)}");
                 return null;
             }

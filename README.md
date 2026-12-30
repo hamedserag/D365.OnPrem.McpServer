@@ -72,7 +72,8 @@ Settings are read from environment variables, normally set in the MCP client con
 | `D365_HOME_REALM_URI` | Optional, for IFD/Claims |
 | `D365_CONNECTION_STRING` | Full XrmTooling connection string; overrides the variables above |
 | `D365_DEFAULT_SOLUTION` | Unmanaged solution unique name used when a tool omits `solutionUniqueName` |
-| `D365_READ_ONLY` | `true` blocks every tool and SDK message that writes |
+| `D365_ENVIRONMENT` | Environment tag when no profile is used: `DEV`, `QA`, `UAT`, `PREPROD` or `PROD` |
+| `D365_READ_ONLY` | `true` blocks every tool and SDK message that writes. With `D365_ENVIRONMENT=PROD` writes also need an explicit `false`. |
 | `D365_TIMEOUT_MINUTES` | Request timeout (default 20); raise for large imports / publish-all |
 | `D365_LANGUAGE_CODE` | Base language for plain-string labels (defaults to org base language) |
 | `D365_IGNORE_SSL_ERRORS` | `true` accepts self-signed certificates (dev only) |
@@ -92,15 +93,22 @@ The server keeps its settings in `%APPDATA%\D365McpServer\settings.json` and ser
 for the link, or open the link saved in `%APPDATA%\D365McpServer\manager-url.txt`. The page only answers on this
 computer, checks the Host and Origin headers, and every request needs the secret token in the link.
 
-- **Profiles**: one per organization (URL, auth type, account, read-only, production, default solution, https-endpoint
+- **Profiles**: one per organization (URL, auth type, account, environment tag, access, default solution, https-endpoint
   fallback, backup mode). Passwords are stored in Windows Credential Manager (`D365McpServer:<profile>`), never in files.
-  A *production* profile is always read-only. With no active profile the server uses the `D365_*` variables as before.
+  With no active profile the server uses the `D365_*` variables as before.
+- **Environment tag and access**: tag each profile DEV, QA, UAT, PREPROD or PROD, and choose *Read and write* or *Read-only*.
+  The tag does not decide the access. New profiles start as read and write; on PROD nothing is preselected, so you choose.
+  The choice stays until you change it, no tool can change it, and turning writes off also stops other running servers at
+  their next write. Results of changes name the environment they went to. Profiles from before the tags keep their access:
+  a *production* profile becomes PROD and read-only.
 - **Backups** before updates and deletes, per profile: `auto` (default), `ask` (Claude asks you; tool calls fail with
   `BACKUP_DECISION_REQUIRED` until `set_backup_decision` is called) or `off`. Retention: maximum age, maximum count and
   maximum total size, a warning at a percentage of the size limit, and either *delete oldest* or *skip new* when full.
   Pinned backups never expire. Restore works for records, columns, entity settings, relationships, global option sets
   and solutions (re-import); other snapshots are kept for reference.
-- **Activity log** of every write (`activity.jsonl`).
+  On PROD a change stops when it cannot be backed up (`PROD_BACKUP_FAILED`), unless you agree to skip the backup or the
+  profile's backups are off. `import_solution` cannot back up a solution that is managed in the target; the result says so.
+- **Activity log** of every write and publish, with its environment (`activity.jsonl`).
 
 | Tool | Purpose |
 | --- | --- |
@@ -322,7 +330,7 @@ Example (DeepSeek Harness `@deepseek-ai/dsh-mcp-client` entry):
 ## Safety
 
 - Write tools carry `destructiveHint` / `readOnlyHint` annotations so clients can prompt for confirmation.
-- `D365_READ_ONLY=true` gives a safe exploration mode — every write path is blocked.
+- `D365_READ_ONLY=true` gives a safe exploration mode — every write path is blocked, whatever the profile allows.
 - Destructive `delete_*` tools cannot be undone; call `get_dependencies` first.
 - Metadata changes are not visible in the UI until published — use `publish_customizations` (preferred) or `publish_all_customizations`.
 - Pass `solutionUniqueName` (or set `D365_DEFAULT_SOLUTION`) so new components land in the correct unmanaged solution.

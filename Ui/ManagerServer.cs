@@ -263,7 +263,8 @@ namespace D365.OnPrem.McpServer.Ui
                 {
                     ["profile"] = cur.ProfileName,
                     ["url"] = cur.Url,
-                    ["readOnly"] = cur.ReadOnly,
+                    ["readOnly"] = _conn.ReadOnly,
+                    ["environment"] = cur.Environment,
                     ["connected"] = _conn.IsConnected,
                     ["fromEnvironment"] = cur.ProfileName == null && !string.IsNullOrEmpty(cur.Url)
                 },
@@ -281,7 +282,8 @@ namespace D365.OnPrem.McpServer.Ui
             var p = body["profile"]?.ToObject<Profile>() ?? throw new ArgumentException("Missing profile.");
             p.Name = p.Name?.Trim();
             p.Url = p.Url?.Trim();
-            if (p.Production) p.ReadOnly = true;
+            p.Environment = EnvironmentTag.Parse(p.Environment);
+            if (p.Production && p.ReadOnly == null) throw new ArgumentException("Choose the access for this PROD profile: Read-only, or Read and write.");
 
             // The profile form does not carry the test users; keep the ones already saved.
             var previous = _store.Current.Find(string.IsNullOrEmpty(original) ? p.Name : original);

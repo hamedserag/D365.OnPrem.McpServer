@@ -56,6 +56,7 @@ dl.meta dt{color:var(--muted)}dl.meta dd{margin:0;word-break:break-word}
         <fieldset><legend>Organization</legend>
           <div class="fields">
             <label class="field">Name<input name="Name" required placeholder="Dev"></label>
+            <label class="field">Environment<select name="Environment"><option value="">Choose…</option><option>DEV</option><option>QA</option><option>UAT</option><option>PREPROD</option><option>PROD</option></select></label>
             <label class="field wide">Organization URL<input name="Url" required placeholder="https://crm.example.com/OrgName"></label>
             <label class="field">Sign-in type<select name="AuthType"><option value="AD">AD (Windows domain)</option><option value="IFD">IFD (ADFS)</option><option value="Claims">Claims</option></select></label>
           </div>
@@ -70,9 +71,10 @@ dl.meta dt{color:var(--muted)}dl.meta dd{margin:0;word-break:break-word}
         </fieldset>
         <fieldset><legend>Safety</legend>
           <div class="fields">
-            <div>
-              <label class="check"><input type="checkbox" name="ReadOnly"><span>Read-only. Claude can look but not change anything.</span></label>
-              <label class="check"><input type="checkbox" name="Production"><span>Production. Always read-only.</span></label>
+            <div role="radiogroup" aria-label="Access">
+              <label class="check"><input type="radio" name="Access" value="write"><span>Read and write. Claude can change this organization.</span></label>
+              <label class="check"><input type="radio" name="Access" value="read"><span>Read-only. Claude can look but not change anything.</span></label>
+              <span class="hint" id="accessHint"></span>
             </div>
             <label class="field">Back up before changes<select name="BackupMode"><option value="auto">Automatically</option><option value="ask">Ask me each time</option><option value="off">Never</option></select></label>
             <label class="field">Default solution<input name="DefaultSolution" placeholder="Unique name"></label>
@@ -182,12 +184,15 @@ document.querySelectorAll("[role=tab]").forEach(b=>{b.onclick=()=>showTab(b.data
 async function load(){try{state=await api("GET","/api/state");render()}catch(e){
   $("#profiles").replaceChildren(el("div",{class:"card empty",style:"grid-column:1/-1"},el("h3",{},"Profiles did not load"),el("div",{},e.message),el("button",{class:"btn primary",type:"button",onclick:load},"Try again")))}}
 
+// Red is kept for the one state to notice: PROD that Claude can change.
+const modeOf=(tag,readOnly)=>readOnly?"read":tag==="PROD"?"prod":"write";
+const tagChip=tag=>el("span",{class:"chip plain"},tag||"No tag");
 function renderEnv(){const c=state.connection,box=$("#env");box.replaceChildren();
   const act=state.profiles.find(p=>state.activeProfile&&p.Name.toLowerCase()===state.activeProfile.toLowerCase());
-  if(c.profile){const mode=act&&act.Production?"prod":c.readOnly?"read":"write";box.dataset.mode=mode;
-    box.append(el("span",{class:"env-org"},c.profile),el("span",{class:"env-url"},c.url||(act&&act.Url)||""),el("span",{class:"grow"}),
-      mode==="prod"?el("span",{class:"chip bad"},"Production: Claude can only read"):mode==="read"?el("span",{class:"chip acc"},"Read-only: Claude cannot change CRM"):el("span",{class:"chip warn"},"Claude can change this organization"))}
-  else if(c.fromEnvironment){box.dataset.mode=c.readOnly?"read":"write";box.append(el("span",{class:"env-org"},"Claude config"),el("span",{class:"env-url"},c.url||""),el("span",{class:"grow"}),el("span",{class:"chip warn"},"No profile is active"))}
+  if(c.profile){const tag=act&&act.Environment,mode=modeOf(tag,c.readOnly);box.dataset.mode=mode;
+    box.append(el("span",{class:"env-org"},c.profile),el("span",{class:"env-url"},c.url||(act&&act.Url)||""),el("span",{class:"grow"}),tagChip(tag),
+      mode==="prod"?el("span",{class:"chip bad"},"Claude can change PROD"):mode==="read"?el("span",{class:"chip acc"},"Read-only: Claude cannot change CRM"):el("span",{class:"chip warn"},"Claude can change this organization"))}
+  else if(c.fromEnvironment){box.dataset.mode=c.readOnly?"read":"write";box.append(el("span",{class:"env-org"},"Claude config"),el("span",{class:"env-url"},c.url||""),el("span",{class:"grow"}),tagChip(c.environment),el("span",{class:"chip warn"},"No profile is active"))}
   else{box.dataset.mode="none";box.append(el("span",{class:"env-org"},"No active profile"),el("span",{class:"env-url"},"Add a profile and choose Use this profile, then Claude can connect."))}}
 
 function render(){
@@ -197,13 +202,13 @@ function render(){
   if(!state.profiles.length)g.append(el("div",{class:"card empty",style:"grid-column:1/-1"},el("h3",{},"No profiles yet"),el("div",{},"A profile holds the address and sign-in of one CRM organization."),el("button",{class:"btn primary",type:"button",onclick:()=>edit(null)},"Add profile")));
   for(const p of state.profiles){
     const active=state.activeProfile&&state.activeProfile.toLowerCase()===p.Name.toLowerCase();
-    const mode=p.Production?"prod":p.EffectiveReadOnly?"read":"write";
+    const mode=modeOf(p.Environment,p.EffectiveReadOnly);
     const account=p.UseWindowsLogin?"Your Windows account":((p.Domain?p.Domain+"\\":"")+(p.Username||"not set"))+(p.HasPassword||p.UseWindowsLogin?"":" (no password saved)");
     const users=(p.TestUsers||[]).length;
     g.append(el("article",{class:"card pcard"+(active?" active":""),"data-mode":mode,"aria-label":p.Name},
       el("div",{class:"row between"},el("div",{class:"pname"},p.Name),el("div",{class:"row",style:"gap:.375rem"},
-        active&&el("span",{class:"chip acc"},"Active"),
-        mode==="prod"?el("span",{class:"chip bad"},"Production"):mode==="read"?el("span",{class:"chip acc"},"Read-only"):el("span",{class:"chip warn"},"Can change CRM"))),
+        active&&el("span",{class:"chip acc"},"Active"),tagChip(p.Environment),
+        mode==="prod"?el("span",{class:"chip bad"},"Can change PROD"):mode==="read"?el("span",{class:"chip acc"},"Read-only"):el("span",{class:"chip warn"},"Can change CRM"))),
       el("div",{class:"url"},p.Url),
       el("dl",{class:"meta"},el("dt",{},"Sign-in"),el("dd",{},p.AuthType||"AD"),el("dt",{},"Account"),el("dd",{},account),el("dt",{},"Backups"),el("dd",{},{auto:"Automatic",ask:"Ask each time",off:"Off"}[p.BackupMode]||p.BackupMode),el("dt",{},"Solution"),el("dd",{},p.DefaultSolution||"None set"),p.ForceHttpsEndpoint&&el("dt",{},"Endpoint"),p.ForceHttpsEndpoint&&el("dd",{},"https direct")),
       el("div",{class:"actions"},
@@ -213,7 +218,7 @@ function render(){
         el("button",{class:"btn small",type:"button",onclick:e=>showUsers(p.Name,e.currentTarget)},users?"Test users ("+users+")":"Add test users"),
         el("button",{class:"btn small danger far",type:"button",onclick:e=>del(p,e.currentTarget)},"Delete profile"))))}
 }
-async function activate(p){try{await api("POST","/api/active",{name:p.Name});toast("Claude now works on "+p.Name+(p.Production||p.EffectiveReadOnly?". It can read but not change CRM.":". It can change this organization."));load()}catch(e){toast("Could not switch to "+p.Name+". "+e.message,"err")}}
+async function activate(p){try{await api("POST","/api/active",{name:p.Name});toast("Claude now works on "+p.Name+(p.EffectiveReadOnly?". It can read but not change CRM.":p.Environment==="PROD"?". It can change PROD.":". It can change this organization."));load()}catch(e){toast("Could not switch to "+p.Name+". "+e.message,"err")}}
 async function del(p){if(!await ask({title:"Delete profile "+p.Name+"?",body:"This removes the profile and its saved password"+((p.TestUsers||[]).length?" and "+p.TestUsers.length+" test user"+(p.TestUsers.length>1?"s":""):"")+". CRM itself is not touched. Add the profile again to reconnect.",confirm:"Delete profile",danger:true}))return;
   try{await api("DELETE","/api/profiles",{name:p.Name});toast("Deleted profile "+p.Name+".");load()}catch(e){toast("Could not delete "+p.Name+". "+e.message,"err")}}
 async function test(name,btn,profile,password){const t=btn.textContent;btn.setAttribute("aria-busy","true");btn.textContent="Testing…";
@@ -240,24 +245,30 @@ $("#uf").onsubmit=async e=>{e.preventDefault();const f=e.target;$("#usMsg").text
 const form=$("#pf");
 function syncAcct(){$("#acct").classList.toggle("hidden",form.UseWindowsLogin.checked)}
 form.UseWindowsLogin.onchange=syncAcct;
-form.Production.onchange=()=>{if(form.Production.checked)form.ReadOnly.checked=true;form.ReadOnly.disabled=form.Production.checked};
+// PROD has no preselected access: moving a profile to PROD clears the choice. Other environments start as read and write.
+function syncAccess(){const prod=form.Environment.value==="PROD";$("#accessHint").textContent=prod?"Your choice stays until you change it here. Claude cannot change it.":""}
+form.Environment.onchange=()=>{const t=form.Environment.value;if(t==="PROD")form.Access.forEach(r=>r.checked=false);else if(!form.Access.value)form.Access.value="write";syncAccess()};
 function edit(p){
   editing=p?p.Name:null;$("#edTitle").textContent=p?"Edit "+p.Name:"Add profile";$("#edMsg").textContent="";
-  const d=p||{AuthType:"AD",ReadOnly:true,BackupMode:"auto",TimeoutMinutes:20};
+  const d=p||{AuthType:"AD",EffectiveReadOnly:false,BackupMode:"auto",TimeoutMinutes:20};
   for(const k of["Name","Url","AuthType","Domain","Username","DefaultSolution","LanguageCode","TimeoutMinutes","HomeRealmUri","MetadataFile","Notes","BackupMode"])form[k].value=d[k]??"";
-  for(const k of["UseWindowsLogin","ReadOnly","Production","ForceHttpsEndpoint","IgnoreSslErrors"])form[k].checked=!!d[k];
+  for(const k of["UseWindowsLogin","ForceHttpsEndpoint","IgnoreSslErrors"])form[k].checked=!!d[k];
+  form.Environment.value=d.Environment||"";form.Access.value=d.EffectiveReadOnly?"read":"write";syncAccess();
   form.password.value="";$("#pwHint").textContent=p&&p.HasPassword?"A password is saved. Leave this empty to keep it.":"";
-  form.ReadOnly.disabled=form.Production.checked;syncAcct();$("#editor").classList.remove("hidden");$("#editor").scrollIntoView({block:"nearest"});form.Name.focus();
+  syncAcct();$("#editor").classList.remove("hidden");$("#editor").scrollIntoView({block:"nearest"});form.Name.focus();
 }
 function readForm(){const p={};for(const k of["Name","Url","AuthType","Domain","Username","DefaultSolution","HomeRealmUri","MetadataFile","Notes","BackupMode"])p[k]=form[k].value.trim()||null;
-  for(const k of["UseWindowsLogin","ReadOnly","Production","ForceHttpsEndpoint","IgnoreSslErrors"])p[k]=form[k].checked;
-  p.LanguageCode=form.LanguageCode.value?parseInt(form.LanguageCode.value,10):null;p.TimeoutMinutes=parseInt(form.TimeoutMinutes.value,10)||20;if(p.Production)p.ReadOnly=true;return p}
+  for(const k of["UseWindowsLogin","ForceHttpsEndpoint","IgnoreSslErrors"])p[k]=form[k].checked;
+  p.Environment=form.Environment.value||null;p.ReadOnly=form.Access.value?form.Access.value==="read":null;
+  p.LanguageCode=form.LanguageCode.value?parseInt(form.LanguageCode.value,10):null;p.TimeoutMinutes=parseInt(form.TimeoutMinutes.value,10)||20;return p}
 function closeEditor(){$("#editor").classList.add("hidden");editing=null;$("#newProfile").focus()}
 $("#newProfile").onclick=()=>edit(null);
 $("#edCancel").onclick=closeEditor;
 $("#editor").addEventListener("keydown",e=>{if(e.key==="Escape"&&!e.defaultPrevented)closeEditor()});
 $("#edTest").onclick=e=>{const p=readForm();if(!p.Name||!p.Url){$("#edMsg").textContent="Enter a name and an organization URL first, then test the connection.";return}$("#edMsg").textContent="";test(p.Name,e.currentTarget,p,form.password.value||null)};
 form.onsubmit=async e=>{e.preventDefault();const p=readForm();if(!p.Name||!p.Url){$("#edMsg").textContent="Name and organization URL are required.";return}
+  if(!editing&&!p.Environment){$("#edMsg").textContent="Choose the environment.";form.Environment.focus();return}
+  if(p.ReadOnly==null){$("#edMsg").textContent="Choose the access: Read and write, or Read-only.";form.Access[0].focus();return}
   const b=$("#edSave");b.setAttribute("aria-busy","true");b.textContent="Saving…";
   try{await api("PUT","/api/profiles",{originalName:editing,profile:p,password:form.password.value||null});form.password.value="";$("#editor").classList.add("hidden");toast("Saved profile "+p.Name+".");editing=null;await load();$("#newProfile").focus()}
   catch(err){$("#edMsg").textContent="Could not save the profile. "+err.message}finally{b.removeAttribute("aria-busy");b.textContent="Save profile"}};

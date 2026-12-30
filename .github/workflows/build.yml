@@ -23,6 +23,8 @@ jobs:
           if (-not (Test-Path publish/D365.OnPrem.McpServer.exe)) { throw "server exe missing" }
       - name: Smoke test published tools (D365_TOOLS presets)
         run: python scripts/smoke_tools.py publish/D365.OnPrem.McpServer.exe
+      - name: Smoke test environment tags and write access
+        run: python scripts/smoke_environments.py publish/D365.OnPrem.McpServer.exe
       - name: Smoke test UI testing, live sessions and C# scripts in Edge (fake CRM and ADFS)
         shell: pwsh
         run: |
