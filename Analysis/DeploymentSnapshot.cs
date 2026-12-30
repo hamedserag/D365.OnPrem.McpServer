@@ -255,7 +255,9 @@ namespace D365.OnPrem.McpServer.Analysis
                 foreach (var col in spec.Columns)
                 {
                     var v = r.Contains(col) ? r[col] : null;
-                    if (spec.Binary.Contains(col)) data[col + "Sha256"] = v is string b64 && b64.Length > 0 ? Sha256(Convert.FromBase64String(b64)) : throw new InvalidOperationException("Content unavailable");
+                    // CRM returns no value for an empty web resource; an assembly always has content.
+                    if (t == 61 && col == "content" && string.IsNullOrEmpty(v as string)) data[col + "Sha256"] = Sha256(new byte[0]);
+                    else if (spec.Binary.Contains(col)) data[col + "Sha256"] = v is string b64 && b64.Length > 0 ? Sha256(Convert.FromBase64String(b64)) : throw new InvalidOperationException("Content unavailable");
                     else if (spec.Xml.Contains(col)) data[col + "Sha256"] = v is string x && x.Length > 0 ? Sha256(Encoding.UTF8.GetBytes(NormalizeXml(x))) : null;
                     else data[col] = Plain(v);
                 }
