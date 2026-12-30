@@ -1,0 +1,38 @@
+<!-- The navbar and environment strip of every page. ManagerServer puts this in place of the shell marker in manager.html and player.html.
+     A new page needs one more link here, with data-page set to its name. -->
+<header class="rail"><div class="rail-in">
+  <a class="mark" href="/" data-hash="profiles"><b aria-hidden="true">D</b>D365 MCP Manager</a>
+  <nav aria-label="Manager"><ul class="tabs">
+    <li><a href="/" data-hash="profiles" data-page="profiles">Profiles</a></li>
+    <li><a href="/" data-hash="backups" data-page="backups">Backups</a></li>
+    <li><a href="/" data-hash="activity" data-page="activity">Activity</a></li>
+    <li><a href="/player" data-page="player">Test player<span id="running" class="chip warn hidden" style="margin-left:.5rem"></span></a></li>
+  </ul></nav>
+</div></header>
+<div class="env" id="env" data-mode="none" role="status"></div>
+<script>
+"use strict";
+const Shell=(()=>{
+  const token=new URLSearchParams(location.search).get("t")||"";
+  document.querySelectorAll(".rail a").forEach(a=>{a.href=a.getAttribute("href")+"?t="+encodeURIComponent(token)+(a.dataset.hash?"#"+a.dataset.hash:"")});
+  const span=(cls,text)=>{const e=document.createElement("span");e.className=cls;e.textContent=text||"";return e};
+  // Red is kept for the one state to notice: PROD that Claude can change.
+  const modeOf=(tag,readOnly)=>readOnly?"read":tag==="PROD"?"prod":"write";
+  const tagChip=tag=>span("chip plain",tag||"No tag");
+  // Marks the page that is open.
+  function page(name){document.querySelectorAll(".rail [data-page]").forEach(a=>{if(a.dataset.page===name)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current")})}
+  // Which organization Claude works on, and whether it can change it. Takes the reply of /api/state.
+  function env(state){const c=state.connection,box=document.getElementById("env");
+    const show=(mode,...kids)=>{box.dataset.mode=mode;box.replaceChildren(...kids)};
+    // The connected profile, which connect can make another one than the active profile.
+    const act=state.profiles.find(p=>c.profile&&p.Name.toLowerCase()===c.profile.toLowerCase());
+    if(c.profile){const tag=act&&act.Environment,mode=modeOf(tag,c.readOnly);
+      show(mode,span("env-org",c.profile),span("env-url",c.url||(act&&act.Url)),span("grow"),tagChip(tag),
+        mode==="prod"?span("chip bad","Claude can change PROD"):mode==="read"?span("chip acc","Read-only: Claude cannot change CRM"):span("chip warn","Claude can change this organization"))}
+    else if(c.fromEnvironment)show(c.readOnly?"read":"write",span("env-org","Claude config"),span("env-url",c.url),span("grow"),tagChip(c.environment),span("chip warn","No profile is active"));
+    else show("none",span("env-org","No active profile"),span("env-url","Add a profile and choose Use this profile, then Claude can connect."))}
+  // While a UI test runs, the Test player link says so. Takes "live" from /api/run-status.
+  function running(live){const c=document.getElementById("running"),on=!!(live&&(live.case||live.suiteRun));c.classList.toggle("hidden",!on);
+    c.textContent=on?"Running"+(live.case&&live.total?" "+(live.step||0)+"/"+live.total:""):"";c.title=on&&live.case||""}
+  return{token,modeOf,tagChip,page,env,running}})();
+</script>
