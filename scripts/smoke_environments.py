@@ -166,6 +166,12 @@ error, text = s.tool("plan_deployment", {"sourceProfile": "DepDev", "targetProfi
 check("an unknown mode is refused", error and "mode must be one of" in text, text)
 error, text = s.tool("plan_deployment", {"sourceProfile": "DepDev", "targetProfile": "DepProd", "solutionUniqueName": "S"})
 check("plan_deployment names the environment it cannot reach", error and "DEV (DepDev)" in text, text)
+sync = {"sourceProfile": "DepDev", "targetProfile": "DepProd", "entityLogicalName": "new_setting", "keys": ["new_name"]}
+for label, extra, expected in (("security tables", {"entityLogicalName": "role"}, "is not configuration data"), ("no keys", {"keys": []}, "keys is required"),
+                               ("applying without a preview", {"apply": True}, "needs the planFingerprint"), ("a filter that is not XML", {"filter": "<filter"}, "filter is not valid XML"),
+                               ("applying to a read-only target", {"apply": True, "planFingerprint": "x"}, "'sync_config_data' is blocked: PROD (DepProd) is read-only")):
+    error, text = s.tool("sync_config_data", dict(sync, **extra))
+    check("sync_config_data refuses " + label, error and expected in text, text)
 s.close()
 
 # Test users: copy, skip, move, and the read-only target. The passwords are throwaway entries in Windows Credential Manager.
