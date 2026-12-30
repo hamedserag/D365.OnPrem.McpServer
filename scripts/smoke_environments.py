@@ -120,6 +120,7 @@ check("an older server would still see production", saved["SettingsVersion"] == 
 # Tools that name another profile: its own access applies, not the active profile's (which is read-only PROD here).
 error, text = b.tool("publish_all_customizations", {"profile": "OldProd"})
 check("a named read-only profile refuses writes", error and "PROD (OldProd)" in text and "is blocked" in text, text)
+save(profile("NewDev", Environment="DEV", ReadOnly=False), "NewDev")  # the script above made every profile read-only
 error, text = b.tool("publish_all_customizations", {"profile": "NewDev"})
 check("a named writable profile is not blocked by the active one", error and "is blocked" not in text, text)
 error, text = b.tool("query_records", {"fetchXml": "<fetch><entity name='account'/></fetch>", "profile": "Nope"})
