@@ -22,13 +22,14 @@ namespace D365.OnPrem.McpServer.Json
     /// </summary>
     public sealed class SdkJson
     {
-        private readonly CrmConnection _conn;
+        private readonly CrmConnection _active;
+        private CrmConnection _conn => CrmConnection.Scoped ?? _active;
         private readonly Lazy<JsonSerializer> _input;
         private readonly Lazy<JsonSerializer> _output;
 
         public SdkJson(CrmConnection conn)
         {
-            _conn = conn;
+            _active = conn;
             _input = new Lazy<JsonSerializer>(() => JsonSerializer.Create(CreateSettings(forOutput: false)));
             _output = new Lazy<JsonSerializer>(() => JsonSerializer.Create(CreateSettings(forOutput: true)));
         }

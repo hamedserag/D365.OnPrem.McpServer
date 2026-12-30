@@ -25,9 +25,9 @@ namespace D365.OnPrem.McpServer.Tools
         [Description("List solutions in the organization (unique name, display name, version, managed flag, publisher).")]
         public string ListSolutions(
             [Description("Include managed solutions.")] bool includeManaged = false,
-            [Description("Optional substring filter on unique or friendly name.")] string filter = null)
+            [Description("Optional substring filter on unique or friendly name.")] string filter = null, [Description(ProfileHelp)] string profile = null)
         {
-            return Run(() =>
+            return Run(profile, () =>
             {
                 var q = new QueryExpression("solution")
                 {
@@ -126,9 +126,9 @@ namespace D365.OnPrem.McpServer.Tools
         public string GetSolution(
             [Description("Solution unique name.")] string solutionUniqueName,
             [Description("Optional component type filter (name or code), e.g. 'Entity', 'WebResource', 61.")] string componentType = null,
-            [Description("Resolve component names (slower for large solutions).")] bool resolveNames = true)
+            [Description("Resolve component names (slower for large solutions).")] bool resolveNames = true, [Description(ProfileHelp)] string profile = null)
         {
-            return Run(() =>
+            return Run(profile, () =>
             {
                 var solution = FindSolution(solutionUniqueName, "uniquename", "friendlyname", "version", "ismanaged", "publisherid", "description", "parentsolutionid");
                 var q = new QueryExpression("solutioncomponent") { ColumnSet = new ColumnSet("componenttype", "objectid", "rootcomponentbehavior", "rootsolutioncomponentid", "ismetadata") };
@@ -225,9 +225,9 @@ namespace D365.OnPrem.McpServer.Tools
             [Description("Output .zip path or directory. Defaults to the server output directory.")] string outputPath = null,
             [Description("Optional target CRM version, e.g. '9.0.0.0'.")] string targetVersion = null,
             [Description("Organization settings to include: AutoNumbering, Calendar, Customization, EmailTracking, General, IsvConfig, Marketing, OutlookSynchronization, RelationshipRoles, Sales.")]
-            string[] exportSettings = null)
+            string[] exportSettings = null, [Description(ProfileHelp)] string profile = null)
         {
-            return Run(() =>
+            return Run(profile, () =>
             {
                 var req = new ExportSolutionRequest { SolutionName = solutionUniqueName, Managed = managed };
                 if (!string.IsNullOrWhiteSpace(targetVersion)) req.TargetVersion = targetVersion;
@@ -263,9 +263,9 @@ namespace D365.OnPrem.McpServer.Tools
             [Description("Convert unmanaged components to managed (when importing a managed solution).")] bool convertToManaged = false,
             [Description("Import as a holding solution (managed upgrade staging).")] bool holdingSolution = false,
             [Description("Skip product update dependencies.")] bool skipProductUpdateDependencies = false,
-            [Description("Run as an async operation and return immediately.")] bool runAsync = false)
+            [Description("Run as an async operation and return immediately.")] bool runAsync = false, [Description(ProfileHelp)] string profile = null)
         {
-            return Write("import_solution", () =>
+            return Write(profile, "import_solution", () =>
             {
                 var path = Path.GetFullPath(Environment.ExpandEnvironmentVariables(filePath));
                 if (!File.Exists(path)) throw new FileNotFoundException("Solution file not found.", path);
@@ -306,14 +306,14 @@ namespace D365.OnPrem.McpServer.Tools
 
         [McpServerTool(Name = "get_import_job", ReadOnly = true, Idempotent = true)]
         [Description("Get progress and per-component results of a solution import job (failures are listed with their error text).")]
-        public string GetImportJob([Description("Import job id.")] string importJobId) =>
-            Run(() => TryGetImportJob(ParseGuid(importJobId, nameof(importJobId))) ?? throw new ArgumentException("Import job not found."));
+        public string GetImportJob([Description("Import job id.")] string importJobId, [Description(ProfileHelp)] string profile = null) =>
+            Run(profile, () => TryGetImportJob(ParseGuid(importJobId, nameof(importJobId))) ?? throw new ArgumentException("Import job not found."));
 
         [McpServerTool(Name = "get_async_operation", ReadOnly = true, Idempotent = true)]
         [Description("Get the status of an async operation (system job), e.g. from an async import or publish.")]
-        public string GetAsyncOperation([Description("Async operation id.")] string asyncOperationId)
+        public string GetAsyncOperation([Description("Async operation id.")] string asyncOperationId, [Description(ProfileHelp)] string profile = null)
         {
-            return Run(() =>
+            return Run(profile, () =>
             {
                 var e = Conn.Retrieve("asyncoperation", ParseGuid(asyncOperationId, nameof(asyncOperationId)),
                     new ColumnSet("name", "operationtype", "statecode", "statuscode", "message", "friendlymessage", "startedon", "completedon", "createdon"));
@@ -334,7 +334,7 @@ namespace D365.OnPrem.McpServer.Tools
 
         [McpServerTool(Name = "publish_all_customizations")]
         [Description("Publish all customizations (PublishAllXml). Can take several minutes on large organizations.")]
-        public string PublishAll() => Write("publish_all_customizations", () =>
+        public string PublishAll([Description(ProfileHelp)] string profile = null) => Write(profile, "publish_all_customizations", () =>
         {
             Conn.Execute(new PublishAllXmlRequest());
             Conn.InvalidateMetadata();
@@ -349,9 +349,9 @@ namespace D365.OnPrem.McpServer.Tools
             [Description("Global option set names.")] string[] optionSets = null,
             [Description("Dashboard (systemform) GUIDs.")] string[] dashboards = null,
             [Description("Site map GUIDs or unique names.")] string[] siteMaps = null,
-            [Description("App module GUIDs or unique names.")] string[] appModules = null)
+            [Description("App module GUIDs or unique names.")] string[] appModules = null, [Description(ProfileHelp)] string profile = null)
         {
-            return Write("publish_customizations", () =>
+            return Write(profile, "publish_customizations", () =>
             {
                 var xml = PublishXmlBuilder.Build(Conn, entities, webResources, optionSets, dashboards, siteMaps, appModules);
                 Conn.Execute(new PublishXmlRequest { ParameterXml = xml });
@@ -410,9 +410,9 @@ namespace D365.OnPrem.McpServer.Tools
             [Description("Component type name or code (for Dependent/Required/ForDelete).")] string componentType = null,
             [Description("Component name (same formats as add_solution_component).")] string componentName = null,
             [Description("Component GUID.")] string componentId = null,
-            [Description("Solution unique name (for ForUninstall/Missing).")] string solutionUniqueName = null)
+            [Description("Solution unique name (for ForUninstall/Missing).")] string solutionUniqueName = null, [Description(ProfileHelp)] string profile = null)
         {
-            return Run(() =>
+            return Run(profile, () =>
             {
                 EntityCollection deps;
                 switch ((kind ?? string.Empty).Trim().ToLowerInvariant())

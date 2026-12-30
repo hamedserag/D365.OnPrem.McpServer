@@ -24,9 +24,9 @@ namespace D365.OnPrem.McpServer.Backup
     /// <summary>Thrown when a profile is in "ask" backup mode and no decision was given for the next change.</summary>
     public sealed class BackupDecisionRequiredException : InvalidOperationException
     {
-        public BackupDecisionRequiredException(string target)
-            : base($"BACKUP_DECISION_REQUIRED: this profile asks before backing up. The next change modifies or deletes {target}. " +
-                   "Ask the user whether to back it up first, call set_backup_decision with 'backup' or 'skip', then repeat the call.") { }
+        public BackupDecisionRequiredException(string target, string profile)
+            : base($"BACKUP_DECISION_REQUIRED: profile '{profile ?? "(environment)"}' asks before backing up. The next change modifies or deletes {target}. " +
+                   "Ask the user whether to back it up first, call set_backup_decision with 'backup' or 'skip' (and this profile, if it is not the active one), then repeat the call.") { }
     }
 
     /// <summary>
@@ -79,7 +79,7 @@ namespace D365.OnPrem.McpServer.Backup
             if (mode == "ask")
             {
                 var decision = TakeDecision(conn.Settings.ProfileName);
-                if (decision == null) throw new BackupDecisionRequiredException(info.Target);
+                if (decision == null) throw new BackupDecisionRequiredException(info.Target, conn.Settings.ProfileName);
                 if (decision == "skip") return null;
             }
 
@@ -113,7 +113,7 @@ namespace D365.OnPrem.McpServer.Backup
 
         private static InvalidOperationException NoBackup(string operation, string target, CrmConnection conn, string reason) =>
             new InvalidOperationException($"PROD_BACKUP_FAILED: {operation} of {target} was stopped and nothing changed in {conn.Settings.Label}, because it could not be backed up first: {reason}. " +
-                "Tell the user. Only if they agree to go ahead without a backup, call set_backup_decision with 'skip' and repeat the call.");
+                "Tell the user. Only if they agree to go ahead without a backup, call set_backup_decision with 'skip' (and this profile, if it is not the active one) and repeat the call.");
 
         private const int MaxBatchSnapshots = 20;
 
@@ -250,7 +250,7 @@ namespace D365.OnPrem.McpServer.Backup
             if (mode == "ask")
             {
                 var decision = TakeDecision(conn.Settings.ProfileName);
-                if (decision == null) throw new BackupDecisionRequiredException($"{ids.Count} {entity} records ({operation})");
+                if (decision == null) throw new BackupDecisionRequiredException($"{ids.Count} {entity} records ({operation})", conn.Settings.ProfileName);
                 if (decision == "skip") return null;
             }
             else if (SkipAllowed(conn)) return null;
@@ -425,7 +425,7 @@ namespace D365.OnPrem.McpServer.Backup
             if ((bool?)meta["Restorable"] != true) throw new InvalidOperationException("This backup is kept for reference only and can't be restored automatically. Its snapshot.json shows the old definition.");
             var profile = (string)meta["Profile"];
             if (!string.Equals(profile, conn.Settings.ProfileName ?? "(environment)", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException($"This backup belongs to profile '{profile}', but the active profile is '{conn.Settings.ProfileName ?? "(environment)"}'. Switch profiles first.");
+                throw new InvalidOperationException($"This backup belongs to profile '{profile}', but this call is for '{conn.Settings.ProfileName ?? "(environment)"}'. Pass profile, or switch profiles first.");
             conn.EnsureWritable("restore_backup");
 
             var op = (string)meta["Operation"];

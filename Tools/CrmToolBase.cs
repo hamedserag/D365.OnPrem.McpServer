@@ -15,11 +15,14 @@ namespace D365.OnPrem.McpServer.Tools
     {
         protected CrmToolBase(CrmConnection conn, SdkJson json)
         {
-            Conn = conn;
+            _active = conn;
             Json = json;
         }
 
-        protected CrmConnection Conn { get; }
+        private readonly CrmConnection _active;
+
+        /// <summary>The active profile's connection, or the one of the profile a call names (see <see cref="Run(string, Func{object})"/>).</summary>
+        protected CrmConnection Conn => CrmConnection.Scoped ?? _active;
         protected SdkJson Json { get; }
 
         protected string Run(Func<object> action)
@@ -48,6 +51,23 @@ namespace D365.OnPrem.McpServer.Tools
                 throw new McpException((ColumnHint.Explain(Conn, message) ?? message) + suffix, wrapped);
             }
         }
+
+        protected const string ProfileHelp = "Profile to use instead of the active one, without switching (see list_profiles).";
+
+        /// <summary>Runs a tool on the organization of <paramref name="profile"/>; null, empty or "active" for the active profile.</summary>
+        protected string Run(string profile, Func<object> action)
+        {
+            CrmConnection conn;
+            try { conn = ProfileConnections.Shared(_active, profile); }
+            catch (Exception ex) { throw new McpException(ex.Message, ex); }
+            return CrmConnection.With(conn, () => Run(action));
+        }
+
+        protected string Write(string profile, string operation, Func<object> action) => Run(profile, () =>
+        {
+            Conn.EnsureWritable(operation);
+            return action();
+        });
 
         /// <summary>Results of calls that may have changed CRM say which environment, so a change in the wrong place is noticed.</summary>
         private static string NameEnvironment(string text, string environment)
