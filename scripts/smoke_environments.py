@@ -3,7 +3,7 @@
 Usage: python scripts/smoke_environments.py publish/D365.OnPrem.McpServer.exe
 run_csharp with dryRun=false is the probe: it needs a writable profile, but a script that never uses Service needs no CRM.
 """
-import json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import hashlib, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 exe = os.path.abspath(sys.argv[1])
 fails = 0
@@ -132,6 +132,41 @@ error, text = b.tool("diff_component", {"sourceProfile": "NewDev", "targetProfil
 check("diff_component names the environment it cannot reach", error and "DEV (NewDev)" in text, text)
 for s in (a, b, forced):
     s.close()
+
+# Deployments: what is decided from the stored plan, before CRM is needed.
+dep = folder({"SettingsVersion": 2, "ActiveProfile": "DepDev", "ManagerPort": 8963, "Profiles": [
+    profile("DepDev", Environment="DEV", ReadOnly=False), profile("DepProd", Environment="PROD", ReadOnly=True)]})
+
+
+def plan(n, state, digest=None, target="DepProd", org="11111111-1111-1111-1111-111111111111"):
+    plan_id = "20261230-120000-00000%d" % n
+    d = os.path.join(dep, "deployments", plan_id)
+    os.makedirs(d)
+    open(os.path.join(d, "package.zip"), "wb").write(b"zip")
+    json.dump({"PlanId": plan_id, "State": state, "CreatedAt": "2099-01-01T00:00:00", "Solution": "S", "Mode": "managed update", "Blockers": ["No tag."], "Warnings": [],
+               "Source": {"Profile": "DepDev", "Label": "DEV (DepDev)"}, "Target": {"Profile": target, "Label": target, "OrganizationId": org, "Installed": "not installed"},
+               "Package": {"Version": "1.0.0.0", "Managed": True, "Sha256": digest or hashlib.sha256(b"zip").hexdigest(), "File": "x", "Origin": "Exported"}}, open(os.path.join(d, "plan.json"), "w"))
+    return plan_id
+
+
+s = Server(dep, D365_MANAGER_DISABLED="true")
+planned, blocked, changed, importing, done = plan(1, "Planned"), plan(2, "Blocked"), plan(3, "Planned", "0" * 64), plan(4, "Importing"), plan(5, "Succeeded")
+for label, plan_id, expected in (("a read-only target", planned, "'run_deployment' is blocked: PROD (DepProd) is read-only"), ("a plan with blockers", blocked, "This plan has blockers: No tag."),
+                                 ("a changed package", changed, "The package file changed"), ("a finished plan", done, "already been deployed"),
+                                 ("a path instead of an ID", "..\\..\\x", "is not a plan ID"), ("an unknown ID", "20200101-000000-abcdef", "There is no deployment")):
+    error, text = s.tool("run_deployment", {"planId": plan_id})
+    check("run_deployment refuses " + label, error and expected in text, text)
+error, text = s.tool("deployment_status", {"planId": importing})
+check("a deployment without a running server shows as interrupted", not error and json.loads(text)["State"] == "Interrupted" and json.loads(text)["InterruptedAt"] == "Importing", text)
+error, text = s.tool("deployment_status")
+check("deployments are listed", not error and len(json.loads(text)["Deployments"]) == 5, text)
+error, text = s.tool("plan_deployment", {"sourceProfile": "DepDev", "targetProfile": "DepDev", "solutionUniqueName": "S"})
+check("source and target must differ", error and "same profile" in text, text)
+error, text = s.tool("plan_deployment", {"sourceProfile": "DepDev", "targetProfile": "DepProd", "solutionUniqueName": "S", "mode": "replace"})
+check("an unknown mode is refused", error and "mode must be one of" in text, text)
+error, text = s.tool("plan_deployment", {"sourceProfile": "DepDev", "targetProfile": "DepProd", "solutionUniqueName": "S"})
+check("plan_deployment names the environment it cannot reach", error and "DEV (DepDev)" in text, text)
+s.close()
 
 # Test users: copy, skip, move, and the read-only target. The passwords are throwaway entries in Windows Credential Manager.
 users = [{"Key": "agent", "Domain": "DOM", "Username": "agent"}, {"Key": "boss", "Domain": "DOM", "Username": "boss"}, {"Key": "nopass", "Domain": "DOM", "Username": "nopass"}]
