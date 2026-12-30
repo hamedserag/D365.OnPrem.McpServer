@@ -46,6 +46,9 @@ JSON conventions:
 - To compare environments: compare_environments (which solution versions are where), then verify_deployment (which components differ), then diff_component
   (what differs inside one form, view, process, script, role...). The solution, publish, backup and query_records tools take an optional ""profile"" to work on
   another environment without switching; writing there needs that profile's write access, and the same care with PROD.
+- To deploy a solution to another environment: plan_deployment, show the user the plan (target, mode, warnings, what it removes), and only after they agree
+  run_deployment; follow it with deployment_status. Prefer this over export_solution + import_solution. An installed managed solution cannot be exported:
+  plan QA to UAT to PROD from the profile it was deployed to, and the stored package is used again.
 - Cross-organization tools take profile names: verify_deployment (DEV vs UAT/PROD), create_deployment_baseline / verify_against_baseline,
   export_step_states / compare_step_states / apply_step_states (apply needs the planFingerprint from compare). Other profiles are opened read-only
   except the apply target. run_report runs FetchXML with safe paging and exports CSV/XLSX/JSON.

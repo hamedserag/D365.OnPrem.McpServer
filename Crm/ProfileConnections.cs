@@ -17,14 +17,23 @@ namespace D365.OnPrem.McpServer.Crm
         {
             if (string.IsNullOrWhiteSpace(profileName) || string.Equals(profileName.Trim(), "active", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(profileName.Trim(), active.Settings.ProfileName, StringComparison.OrdinalIgnoreCase)) return active;
+            var settings = Saved(active, profileName);
+            // A changed address, account or password gets a new connection; another call may still be using the old one.
+            var conn = Open.AddOrUpdate(settings.ProfileName, _ => New(settings, active), (_, kept) => SameSignIn(kept.Settings, settings) ? kept : New(settings, active));
+            conn.Settings.Environment = settings.Environment;
+            return conn;
+        }
+
+        /// <summary>A new connection for work that goes on after the tool call. The caller disposes it.</summary>
+        public static CrmConnection Dedicated(CrmConnection active, string profileName) => New(Saved(active, profileName), active);
+
+        private static CrmSettings Saved(CrmConnection active, string profileName)
+        {
             var p = active.Store?.Current.Find(profileName) ?? throw new ArgumentException($"Profile '{profileName}' not found. Use list_profiles.");
             var settings = CrmSettings.FromProfile(p, active.Settings.OutputDirectory);
             if (!p.UseWindowsLogin && string.IsNullOrEmpty(settings.Password))
                 throw new ArgumentException($"Profile '{p.Name}' has no saved password; add it in the manager page.");
-            // A changed address, account or password gets a new connection; another call may still be using the old one.
-            var conn = Open.AddOrUpdate(p.Name, _ => New(settings, active), (_, kept) => SameSignIn(kept.Settings, settings) ? kept : New(settings, active));
-            conn.Settings.Environment = settings.Environment;
-            return conn;
+            return settings;
         }
 
         private static CrmConnection New(CrmSettings settings, CrmConnection active) =>

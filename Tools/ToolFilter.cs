@@ -15,6 +15,7 @@ namespace D365.OnPrem.McpServer.Tools
     ///   readonly  every tool annotated read-only
     ///   lite      a short read-only set for exploring an organization (~25 tools)
     ///   bugfix    fixing CRM bugs: records, forms, views, scripts, plug-ins, columns and UI tests (~55 tools)
+    ///   deploy    comparing environments and deploying solutions between them (~30 tools)
     ///   lite,run_report,-get_choices   presets and names combine
     /// Unknown names are reported on stderr and ignored. Filtering only hides tools; it grants nothing.
     /// </summary>
@@ -46,6 +47,18 @@ namespace D365.OnPrem.McpServer.Tools
             "list_apps", "get_sitemap", "open_manager"
         };
 
+        // Working across environments: compare them and deploy between them.
+        public static readonly string[] Deploy =
+        {
+            "connection_info", "list_profiles", "switch_profile", "open_manager", "compare_environments", "diff_component",
+            "verify_deployment", "create_deployment_baseline", "verify_against_baseline",
+            "plan_deployment", "run_deployment", "deployment_status",
+            "list_solutions", "get_solution", "export_solution", "import_solution", "get_import_job", "get_async_operation", "get_dependencies",
+            "clone_as_patch", "clone_as_solution", "publish_customizations", "publish_all_customizations", "query_records",
+            "export_step_states", "compare_step_states", "apply_step_states",
+            "list_backups", "backup_solution", "restore_backup", "set_backup_decision"
+        };
+
         public void PostConfigure(string name, McpServerOptions options)
         {
             var spec = Environment.GetEnvironmentVariable("D365_TOOLS");
@@ -67,6 +80,7 @@ namespace D365.OnPrem.McpServer.Tools
                     case "all": names = byName.Keys; break;
                     case "readonly": names = all.Where(t => t.ProtocolTool.Annotations?.ReadOnlyHint == true).Select(t => t.ProtocolTool.Name); break;
                     case "lite": names = Lite; break;
+                    case "deploy": names = Deploy; break;
                     case "bugfix": names = BugFix; break;
                     default: names = new[] { item }; break;
                 }
