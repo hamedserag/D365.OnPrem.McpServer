@@ -52,7 +52,7 @@ namespace D365.OnPrem.McpServer.Tools
         {
             "connection_info", "list_profiles", "switch_profile", "open_manager", "compare_environments", "diff_component",
             "verify_deployment", "create_deployment_baseline", "verify_against_baseline",
-            "plan_deployment", "run_deployment", "deployment_status",
+            "plan_deployment", "run_deployment", "deployment_status", "sync_config_data",
             "list_solutions", "get_solution", "export_solution", "import_solution", "get_import_job", "get_async_operation", "get_dependencies",
             "clone_as_patch", "clone_as_solution", "publish_customizations", "publish_all_customizations", "query_records",
             "export_step_states", "compare_step_states", "apply_step_states",
