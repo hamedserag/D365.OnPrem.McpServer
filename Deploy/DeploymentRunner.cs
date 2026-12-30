@@ -85,8 +85,16 @@ namespace D365.OnPrem.McpServer.Deploy
             var now = DeploymentPlanner.Describe(DeploymentPlanner.Find(target, solution));
             if (now != (string)plan["Target"]["Installed"]) throw new InvalidOperationException($"The target changed since the plan: {solution} was {plan["Target"]["Installed"]}, and is {now}. Make a new plan.");
             if (!((string)plan["Package"]["Origin"]).StartsWith("Exported", StringComparison.Ordinal)) return;
-            var source = DeploymentPlanner.Find(ProfileConnections.Shared(active, (string)plan["Source"]["Profile"]), solution)?.GetAttributeValue<string>("version");
+            var connection = ProfileConnections.Shared(active, (string)plan["Source"]["Profile"]);
+            CheckSource(plan, connection);
+            var source = DeploymentPlanner.Find(connection, solution)?.GetAttributeValue<string>("version");
             if (source != (string)plan["Package"]["Version"]) throw new InvalidOperationException($"The source changed since the plan: {solution} was {plan["Package"]["Version"]}, and is {source ?? "gone"}. Make a new plan.");
+        }
+
+        private static void CheckSource(JObject plan, CrmConnection source)
+        {
+            if (source.Client.ConnectedOrgId.ToString() != (string)plan["Source"]["OrganizationId"])
+                throw new InvalidOperationException($"Profile {source.Settings.ProfileName} now points to another organization than in the plan. Make a new plan.");
         }
 
         private void Import(string id, JObject plan, CrmConnection target, byte[] package, bool background)
@@ -102,23 +110,23 @@ namespace D365.OnPrem.McpServer.Deploy
             };
             plan["StartedAt"] = DateTime.Now.ToString("s");
             plan["ImportJobId"] = job.ToString();
-            if (background)
+            // Saved first: when the answer is lost or the server stops, the import may be running, and the plan must not start it again.
+            Move(id, plan, "Importing");
+            try
             {
-                var operation = target.Execute<ExecuteAsyncResponse>(new ExecuteAsyncRequest { Request = request }).AsyncJobId;
-                plan["AsyncOperationId"] = operation.ToString();
-                Move(id, plan, "Importing");
-            }
-            else
-            {
-                Move(id, plan, "Importing"); // saved first: when the server stops during the import, the plan must not start it again
-                try { target.Execute(request); }
-                catch (Exception ex)
+                if (background)
                 {
-                    // Stopped before the import, because a backup needs the user's answer: the plan can still run.
-                    if (ex is BackupDecisionRequiredException || ex.Message.StartsWith("PROD_BACKUP_FAILED", StringComparison.Ordinal)) Move(id, plan, "Planned");
-                    else if (!IsConnection(ex)) Fail(id, plan, target, ex);
-                    throw;
+                    plan["AsyncOperationId"] = target.Execute<ExecuteAsyncResponse>(new ExecuteAsyncRequest { Request = request }).AsyncJobId.ToString();
+                    _store.Save(id, plan);
                 }
+                else target.Execute(request);
+            }
+            catch (Exception ex)
+            {
+                // Stopped before the import, because a backup needs the user's answer: the plan can still run.
+                if (ex is BackupDecisionRequiredException || ex.Message.StartsWith("PROD_BACKUP_FAILED", StringComparison.Ordinal)) Move(id, plan, "Planned");
+                else if (!IsConnection(ex)) Fail(id, plan, target, ex);
+                throw;
             }
             AddWarnings(id, plan, target);
         }
@@ -194,7 +202,7 @@ namespace D365.OnPrem.McpServer.Deploy
                     plan["ImportProgress"] = import == null ? (double?)null : Math.Round(import.GetAttributeValue<double?>("progress") ?? 0, 1);
                     var system = operation == null ? null : Rows(target, "asyncoperation", "asyncoperationid", Guid.Parse(operation), "statecode", "statuscode", "message", "friendlymessage").FirstOrDefault();
                     if (import != null || system != null) absent = 0;
-                    else if (++absent >= 10) throw new ImportFailedException("CRM has no record of this import, so it did not start or its records were deleted.");
+                    else if (++absent >= 10) throw new ImportFailedException("CRM has no record of this import. It did not start, or it still waits as a system job: check Settings, System Jobs in the target before making a new plan.");
                     // CRM can be set to delete finished system jobs; then the import job tells.
                     var done = system != null ? system.GetAttributeValue<OptionSetValue>("statecode")?.Value == 3 : import?.GetAttributeValue<DateTime?>("completedon") != null;
                     if (done)
@@ -266,6 +274,7 @@ namespace D365.OnPrem.McpServer.Deploy
                 scope["currencies"] = false;
                 scope["ribbons"] = false; // a ribbon also holds buttons of other solutions
                 source = ProfileConnections.OpenReadOnly(_settings, active, (string)plan["Source"]["Profile"]);
+                CheckSource(plan, source);
                 var rows = DeploymentSnapshot.Compare(DeploymentSnapshot.Capture(source, scope), DeploymentSnapshot.Capture(target, scope));
                 var path = _store.PathOf(id, "verification.json");
                 System.IO.File.WriteAllText(path, new JArray(rows).ToString(Formatting.Indented));
