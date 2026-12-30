@@ -144,6 +144,16 @@ dl.meta dt{color:var(--muted)}dl.meta dd{margin:0;word-break:break-word}
         <label class="field">Username<input name="username" required placeholder="test.agent"></label>
         <label class="field">Password<input name="password" type="password" placeholder="Required for a new user" autocomplete="new-password"></label>
       </div>
+      <details id="usCopy"><summary>Copy to another profile</summary>
+        <div style="display:flex;flex-direction:column;gap:.5rem">
+          <p class="sub" style="margin:0">Copies the accounts and their saved passwords. Security roles are not copied, and each account must already be a user in the other organization.</p>
+          <div id="usPick" role="group" aria-label="Test users to copy"></div>
+          <label class="field">Copy to<select id="usTo"></select></label>
+          <label class="check"><input type="checkbox" id="usReplace"><span>Replace test users that have the same short name there</span></label>
+          <label class="check"><input type="checkbox" id="usMove"><span id="usMoveT"></span></label>
+          <div><button class="btn" type="button" id="usGo">Copy test users</button></div>
+        </div>
+      </details>
       <div class="err-msg" id="usMsg" role="alert"></div>
     </div>
     <div class="d-foot"><button class="btn quiet" type="button" id="usClose">Close</button><button class="btn primary" type="submit">Save test user</button></div>
@@ -227,13 +237,24 @@ async function test(name,btn,profile,password){const t=btn.textContent;btn.setAt
 
 // Test users
 const udlg=$("#usersDlg");
-function showUsers(name,trigger){usersOf=name;udlg._back=trigger;$("#uf").reset();$("#usMsg").textContent="";renderUsers();udlg.showModal();$("#uf").key.focus()}
+function showUsers(name,trigger){usersOf=name;udlg._back=trigger;$("#uf").reset();$("#usMove").onchange();$("#usCopy").open=false;$("#usTo").value="";$("#usMsg").textContent="";renderUsers();udlg.showModal();$("#uf").key.focus()}
 function renderUsers(){const p=state.profiles.find(x=>x.Name===usersOf);if(!p){udlg.close();return}
-  $("#usTitle").textContent="Test users of "+p.Name;const tb=$("#usList");tb.replaceChildren();
+  $("#usTitle").textContent="Test users of "+p.Name;renderCopy(p);const tb=$("#usList");tb.replaceChildren();
   if(!(p.TestUsers||[]).length)tb.append(el("tr",{},el("td",{class:"sub"},"No test users yet. Add one below.")));
   for(const u of p.TestUsers||[])tb.append(el("tr",{},el("td",{},el("b",{},u.Key)),el("td",{class:"mono"},(u.Domain?u.Domain+"\\":"")+u.Username),el("td",{},u.HasPassword?"Password saved":"No password"),
     el("td",{style:"text-align:right;white-space:nowrap"},el("button",{class:"btn small quiet",type:"button",onclick:()=>{const f=$("#uf");f.key.value=u.Key;f.domain.value=u.Domain||"";f.username.value=u.Username;f.password.focus()}},"Edit "+u.Key)," ",
       el("button",{class:"btn small danger quiet",type:"button",onclick:()=>delUser(u.Key)},"Delete "+u.Key))))}
+function renderCopy(p){const users=p.TestUsers||[],others=state.profiles.filter(x=>x.Name!==p.Name);$("#usCopy").classList.toggle("hidden",!users.length||!others.length);
+  $("#usPick").replaceChildren(...users.map(u=>el("label",{class:"check"},el("input",{type:"checkbox",value:u.Key,checked:true}),el("span",{},u.Key))));
+  const to=$("#usTo"),was=to.value;to.replaceChildren(el("option",{value:""},"Choose…"),...others.map(o=>el("option",{value:o.Name},o.Name+(o.Environment?" ("+o.Environment+")":""))));to.value=others.some(o=>o.Name===was)?was:"";
+  $("#usMoveT").textContent="Remove them from "+p.Name+" afterwards"}
+$("#usMove").onchange=()=>{$("#usGo").textContent=$("#usMove").checked?"Move test users":"Copy test users"};
+$("#usGo").onclick=async()=>{const keys=[...document.querySelectorAll("#usPick input:checked")].map(i=>i.value),to=$("#usTo").value,msg=$("#usMsg");msg.textContent="";
+  if(!keys.length){msg.textContent="Select at least one test user.";return}if(!to){msg.textContent="Choose the profile to copy to.";$("#usTo").focus();return}
+  try{const r=await api("POST","/api/test-users/transfer",{from:usersOf,to,keys,replace:$("#usReplace").checked,move:$("#usMove").checked});await load();renderUsers();
+    if(r.Users.length)toast((r.Moved?"Moved ":"Copied ")+r.Users.join(", ")+" to "+to+".");
+    if(r.Skipped.length)msg.textContent="Not transferred: "+r.Skipped.map(s=>s.User+" ("+s.Reason+")").join(" ")}
+  catch(err){msg.textContent="Could not transfer. "+err.message}};
 async function delUser(key){if(!await ask({title:"Delete test user "+key+"?",body:"The saved password for "+key+" is removed. The CRM account is not touched.",confirm:"Delete test user",danger:true}))return;
   try{await api("DELETE","/api/test-users",{profile:usersOf,key});await load();renderUsers()}catch(e){$("#usMsg").textContent="Could not delete "+key+". "+e.message}}
 $("#usClose").onclick=()=>udlg.close();

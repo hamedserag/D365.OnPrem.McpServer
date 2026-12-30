@@ -115,6 +115,41 @@ check("an older server would still see production", saved["SettingsVersion"] == 
 for s in (a, b, forced):
     s.close()
 
+# Test users: copy, skip, move, and the read-only target. The passwords are throwaway entries in Windows Credential Manager.
+users = [{"Key": "agent", "Domain": "DOM", "Username": "agent"}, {"Key": "boss", "Domain": "DOM", "Username": "boss"}, {"Key": "nopass", "Domain": "DOM", "Username": "nopass"}]
+t = folder({"SettingsVersion": 2, "ActiveProfile": "TuDev", "ManagerPort": 8962, "Profiles": [
+    profile("TuDev", Environment="DEV", ReadOnly=False, TestUsers=users), profile("TuQa", Environment="QA", ReadOnly=False), profile("TuProd", Environment="PROD", ReadOnly=True)]})
+targets = ["D365McpServer:%s:test:%s" % (p, k) for p in ("TuDev", "TuQa") for k in ("agent", "boss")]
+
+
+def stored(target):
+    return "LegacyGeneric:target=" + target in subprocess.run(["cmdkey", "/list"], capture_output=True, text=True).stdout
+
+
+def saved_users():
+    return {p["Name"]: sorted(u["Key"] for u in p["TestUsers"]) for p in json.load(open(os.path.join(t, "settings.json")))["Profiles"]}
+
+
+try:
+    for target in targets[:2]:
+        subprocess.run(["cmdkey", "/generic:" + target, "/user:DOM\\x", "/pass:smoke-pass-1"], stdout=subprocess.DEVNULL, check=True)
+    s = Server(t, D365_MANAGER_DISABLED="true")
+    error, text = s.tool("transfer_test_users", {"fromProfile": "TuDev", "toProfile": "TuQa"})
+    r = json.loads(text) if not error else {}
+    check("copy test users with passwords", r.get("Users") == ["agent", "boss"] and [x["User"] for x in r["Skipped"]] == ["nopass"]
+          and saved_users()["TuQa"] == ["agent", "boss"] and saved_users()["TuDev"] == ["agent", "boss", "nopass"] and all(stored(x) for x in targets), text)
+    check("test passwords are not in the result", "smoke-pass" not in text)
+    error, text = s.tool("transfer_test_users", {"fromProfile": "TuDev", "toProfile": "TuQa", "users": ["agent"], "move": True})
+    check("an existing short name is skipped and kept", not error and not json.loads(text)["Users"] and stored(targets[0]) and "agent" in saved_users()["TuDev"], text)
+    error, text = s.tool("transfer_test_users", {"fromProfile": "TuDev", "toProfile": "TuQa", "users": ["agent"], "move": True, "replace": True})
+    check("move removes it from the source", not error and saved_users()["TuDev"] == ["boss", "nopass"] and not stored(targets[0]) and stored(targets[2]), text)
+    error, text = s.tool("transfer_test_users", {"fromProfile": "TuDev", "toProfile": "TuProd"})
+    check("a read-only target is refused", error and "PROD (TuProd) is read-only" in text and saved_users()["TuProd"] == [], text)
+    s.close()
+finally:
+    for target in targets:
+        subprocess.call(["cmdkey", "/delete:" + target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 # Without profiles.
 for label, extra, writable in (("DEV", {"D365_ENVIRONMENT": "DEV"}, True), ("PROD without a choice", {"D365_ENVIRONMENT": "production"}, False),
                                ("PROD with D365_READ_ONLY=false", {"D365_ENVIRONMENT": "PROD", "D365_READ_ONLY": "false"}, True)):

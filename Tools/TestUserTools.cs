@@ -39,7 +39,7 @@ namespace D365.OnPrem.McpServer.Tools
         }
 
         [McpServerTool(Name = "list_test_users", ReadOnly = true, Idempotent = true)]
-        [Description("List the active profile's test users with their CRM account, business unit and security roles. Test users are added by the user on the manager page.")]
+        [Description("List the active profile's test users with their CRM account, business unit and security roles. Test users are added by the user on the manager page, or copied from another profile with transfer_test_users.")]
         public string ListTestUsers([Description("Also list the role names available in each user's business unit.")] bool includeAvailableRoles = false) => Run(() =>
         {
             var profile = ActiveProfile();
@@ -65,6 +65,23 @@ namespace D365.OnPrem.McpServer.Tools
                 catch (InvalidOperationException ex) { o["Problem"] = ex.Message; }
                 return o;
             }));
+        });
+
+        [McpServerTool(Name = "transfer_test_users", Destructive = true)]
+        [Description("Copy test users with their saved passwords from one profile to another, so UI tests can sign in as them there too. move=true also removes them from the source profile. " +
+                     "Changes only this server's settings: the accounts must already exist as CRM users in the target organization, and security roles are not copied. " +
+                     "Existing short names on the target are skipped unless replace=true. The target profile must be writable. Only transfer to a profile the user named.")]
+        public string TransferTestUsers(
+            [Description("Source profile name.")] string fromProfile,
+            [Description("Target profile name.")] string toProfile,
+            [Description("Test user short names; leave out for all of them.")] string[] users = null,
+            [Description("true: remove them from the source profile afterwards. Default false (copy).")] bool move = false,
+            [Description("Overwrite test users with the same short name on the target.")] bool replace = false) => Run(() =>
+        {
+            var target = _store.Current.Find(toProfile) ?? throw new ArgumentException($"Profile '{toProfile}' not found. Use list_profiles.");
+            if (target.EffectiveReadOnly || CrmSettings.ForcedReadOnly)
+                throw new InvalidOperationException($"'transfer_test_users' is blocked: {EnvironmentTag.Describe(target.Environment, target.Name)} is read-only. The user can transfer them in the manager page (open_manager), under Test users.");
+            return TestUserTransfer.Run(_store, fromProfile, toProfile, users, replace, move);
         });
 
         [McpServerTool(Name = "set_test_user_roles", Destructive = true)]
@@ -135,7 +152,7 @@ namespace D365.OnPrem.McpServer.Tools
             profile.TestUsers.FirstOrDefault(t => string.Equals(t.Key, key?.Trim(), StringComparison.OrdinalIgnoreCase))
             ?? throw new ArgumentException($"'{key}' is not a test user of this profile. Test users: {string.Join(", ", profile.TestUsers.Select(t => t.Key))}.");
 
-        private string Snapshot(Profile profile, string key) => Path.Combine(_store.Directory, "test-users", profile.Name, key + ".json");
+        private string Snapshot(Profile profile, string key) => TestUserTransfer.RolesFile(_store, profile.Name, key);
 
         private CrmUser Find(TestUser test)
         {

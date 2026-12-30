@@ -211,6 +211,8 @@ namespace D365.OnPrem.McpServer.Ui
                     _runs.Delete(Str(body, "id"));
                     return new JObject { ["ok"] = true, ["deleted"] = 1 };
                 case "PUT /api/test-users": return SaveTestUser(body);
+                case "POST /api/test-users/transfer":
+                    return TestUserTransfer.Run(_store, Str(body, "from"), Str(body, "to"), (body["keys"] as JArray)?.Select(k => (string)k), (bool?)body["replace"] == true, (bool?)body["move"] == true);
                 case "DELETE /api/test-users": return DeleteTestUser(Str(body, "profile"), Str(body, "key"));
                 case "POST /api/active": return SetActive(Str(body, "name"));
 
